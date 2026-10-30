@@ -1,0 +1,194 @@
+import "server-only";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import {
+  LEAD_LABEL,
+  PAGE_ROLE_SLOTS,
+  type PageRoleSlot,
+  SLOT_LABEL,
+  canAssignSlot,
+  isPageRoleSlot,
+} from "@/lib/team";
+import { type Ctx, assertCan, can, ForbiddenError } from "@/server/auth/permissions";
+import { db } from "@/server/db";
+import { page, project, projectMember, user } from "@/server/db/schema";
+import { projectCtx } from "./access";
+import { recordAudit } from "./audit";
+import { NotFoundError, ValidationError } from "./errors";
+import { notify } from "./notifications";
+
+const SLOT_FIELD = {
+  designer: "designerId",
+  developer: "developerId",
+  qa: "qaId",
+  seo: "seoId",
+} as const;
+
+/** Which slots the caller may fill on this project: all with team:assign, else the one they lead. */
+export async function assignableSlots(
+  ctx: Ctx,
+  scoped: Ctx,
+  projectId: string,
+): Promise<PageRoleSlot[]> {
+  if (can(scoped, "team:assign")) return [...PAGE_ROLE_SLOTS];
+  if (!isPageRoleSlot(scoped.role)) return [];
+  const lead = await db.query.projectMember.findFirst({
+    columns: { id: true },
+    where: and(
+      eq(projectMember.organizationId, ctx.organizationId),
+      eq(projectMember.projectId, projectId),
+      eq(projectMember.userId, ctx.userId),
+      eq(projectMember.role, scoped.role),
+      eq(projectMember.isLead, true),
+    ),
+  });
+  return lead ? [scoped.role] : [];
+}
+
+/** Project members who can fill each slot (their project role must match the slot). */
+export async function slotCandidates(ctx: Ctx, projectId: string) {
+  const rows = await db
+    .select({
+      id: user.id,
+      name: user.name,
+      image: user.image,
+      role: projectMember.role,
+      isLead: projectMember.isLead,
+    })
+    .from(projectMember)
+    .innerJoin(user, eq(user.id, projectMember.userId))
+    .where(
+      and(
+        eq(projectMember.organizationId, ctx.organizationId),
+        eq(projectMember.projectId, projectId),
+        inArray(projectMember.role, [...PAGE_ROLE_SLOTS]),
+      ),
+    )
+    .orderBy(asc(user.name));
+  const out = Object.fromEntries(PAGE_ROLE_SLOTS.map((s) => [s, [] as typeof rows])) as Record<
+    PageRoleSlot,
+    typeof rows
+  >;
+  for (const r of rows) if (isPageRoleSlot(r.role)) out[r.role].push(r);
+  return out;
+}
+
+/**
+ * Put a designer, developer, QA or SEO person on a page (or clear the slot). Admins, PMs and BAs
+ * fill any slot; a team lead fills their own discipline's slot. The assignee is notified.
+ */
+export async function assignPageRole(
+  ctx: Ctx,
+  pageId: string,
+  slot: PageRoleSlot,
+  userId: string | null,
+) {
+  const p = await db.query.page.findFirst({
+    columns: {
+      id: true,
+      key: true,
+      name: true,
+      projectId: true,
+      designerId: true,
+      developerId: true,
+      qaId: true,
+      seoId: true,
+    },
+    where: and(eq(page.id, pageId), eq(page.organizationId, ctx.organizationId)),
+  });
+  if (!p) throw new NotFoundError("Page");
+  const scoped = await projectCtx(ctx, p.projectId);
+  const slots = await assignableSlots(ctx, scoped, p.projectId);
+  if (!canAssignSlot({ teamAssign: can(scoped, "team:assign"), leadOf: slots }, slot))
+    throw new ForbiddenError(
+      "team:assign",
+      `Only a PM, BA or the ${LEAD_LABEL[slot].toLowerCase()} can assign this`,
+    );
+
+  if (userId) {
+    // Kickoff first: nobody starts on a page before the client has approved the plan.
+    const proj = await db.query.project.findFirst({
+      columns: { baselineApprovedAt: true },
+      where: and(eq(project.id, p.projectId), eq(project.organizationId, ctx.organizationId)),
+    });
+    if (!proj?.baselineApprovedAt)
+      throw new ValidationError(
+        "Record the client's approval of the plan & sitemap first (Plan & team → Kickoff)",
+      );
+    const m = await db.query.projectMember.findFirst({
+      columns: { role: true },
+      where: and(
+        eq(projectMember.organizationId, ctx.organizationId),
+        eq(projectMember.projectId, p.projectId),
+        eq(projectMember.userId, userId),
+      ),
+    });
+    if (!m) throw new ValidationError("Add this person to the project first");
+    if (m.role !== slot)
+      throw new ValidationError(
+        `Only people with the ${SLOT_LABEL[slot]} role on this project can take this slot`,
+      );
+  }
+  const before = p[SLOT_FIELD[slot]];
+  if (before === userId) return;
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(page)
+      .set({ [SLOT_FIELD[slot]]: userId, updatedAt: new Date() })
+      .where(and(eq(page.id, p.id), eq(page.organizationId, ctx.organizationId)));
+    await recordAudit(tx, scoped, {
+      entity: "page",
+      entityId: p.id,
+      action: "page.assign_role",
+      projectId: p.projectId,
+      pageId: p.id,
+      before: { slot, userId: before },
+      after: { slot, userId },
+    });
+    await notify(tx, ctx, [userId], {
+      kind: "page.assigned",
+      title: `You're the ${SLOT_LABEL[slot].toLowerCase()} on ${p.key} ${p.name}`,
+      href: `/projects/${p.projectId}?page=${p.id}`,
+    });
+  });
+}
+
+/** Mark a designer, developer, QA or SEO member as their discipline's lead on this project. */
+export async function setProjectLead(ctx: Ctx, projectMemberId: string, isLead: boolean) {
+  const pm = await db.query.projectMember.findFirst({
+    where: and(
+      eq(projectMember.id, projectMemberId),
+      eq(projectMember.organizationId, ctx.organizationId),
+    ),
+  });
+  if (!pm) throw new NotFoundError("Project member");
+  const scoped = await projectCtx(ctx, pm.projectId);
+  assertCan(scoped, "team:assign");
+  if (!isPageRoleSlot(pm.role))
+    throw new ValidationError("Only designers, developers, QA and SEO members can be leads");
+  if (pm.isLead === isLead) return;
+
+  await db.transaction(async (tx) => {
+    await tx
+      .update(projectMember)
+      .set({ isLead, updatedAt: new Date() })
+      .where(
+        and(eq(projectMember.id, pm.id), eq(projectMember.organizationId, ctx.organizationId)),
+      );
+    await recordAudit(tx, scoped, {
+      entity: "project_member",
+      entityId: pm.id,
+      action: "project_member.lead",
+      projectId: pm.projectId,
+      before: { userId: pm.userId, role: pm.role, isLead: pm.isLead },
+      after: { userId: pm.userId, role: pm.role, isLead },
+    });
+    if (isLead && isPageRoleSlot(pm.role))
+      await notify(tx, ctx, [pm.userId], {
+        kind: "project.lead",
+        title: `You're the ${LEAD_LABEL[pm.role].toLowerCase()} on this project`,
+        body: `You can now assign ${SLOT_LABEL[pm.role].toLowerCase()}s to pages.`,
+        href: `/projects/${pm.projectId}`,
+      });
+  });
+}

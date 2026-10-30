@@ -1,0 +1,29 @@
+# Local development services. Production uses the host's managed Postgres 18.
+name: ruyaflow
+
+services:
+  postgres:
+    image: postgres:18.6-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ruyaflow
+      POSTGRES_PASSWORD: ruyaflow_dev
+      POSTGRES_DB: ruyaflow
+    ports:
+      - "127.0.0.1:5440:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ruyaflow -d ruyaflow"]
+      interval: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.29
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1029:1025"
+      - "127.0.0.1:8029:8025"
+
+volumes:
+  pgdata:

@@ -1,0 +1,298 @@
+import { eq } from "drizzle-orm";
+import { beforeAll, describe, expect, it } from "vitest";
+import type { Ctx } from "@/server/auth/permissions";
+import { db } from "@/server/db";
+import {
+  artifact,
+  checklistItem,
+  comment,
+  defectAttachment,
+  member,
+  notification,
+  projectMember,
+  workItem,
+} from "@/server/db/schema";
+import { recordApproval, recordArtifactVersion } from "@/server/services/approvals";
+import { assignPageRole, setProjectLead } from "@/server/services/assignments";
+import {
+  addProjectDocuments,
+  listProjectDocuments,
+  readProjectDocument,
+} from "@/server/services/documents";
+import {
+  addDefectAttachments,
+  assignDefect,
+  getBugReportData,
+  getDefectHistory,
+  listDefects,
+  readDefectAttachment,
+  reportDefect,
+  updateDefectStatus,
+} from "@/server/services/defects";
+import { setProjectSeoOwner, updateChecklistItem } from "@/server/services/checklists";
+import { NotFoundError } from "@/server/services/errors";
+import { decideException, requestException } from "@/server/services/exceptions";
+import { transitionPage } from "@/server/services/gates";
+import { setPageLink } from "@/server/services/links";
+import { listMyNotifications, markNotificationsRead } from "@/server/services/notifications";
+import {
+  getPageDetail,
+  getProject,
+  listPages,
+  listProjectSummaries,
+  listProjects,
+} from "@/server/services/pages";
+import { clearKickoff, getKickoff, recordKickoff } from "@/server/services/projects";
+import { setTeamLead } from "@/server/services/team";
+import { getPageTime, getProjectTime } from "@/server/services/time";
+import {
+  addWorkItem,
+  removeWorkItem,
+  setWorkItemState,
+  startWorkItem,
+} from "@/server/services/work-items";
+import { makeOrg, makePage, makeProject, makeUser } from "./fixtures";
+
+/**
+ * Every service must treat another org's ids as nonexistent. Each new tenant table or
+ * service entry point gets a case here.
+ */
+let a: Ctx;
+let b: Ctx;
+let bProjectId: string;
+let bPageId: string;
+let bArtifactId: string;
+
+beforeAll(async () => {
+  const orgA = await makeOrg("alpha");
+  const orgB = await makeOrg("beta");
+  a = await makeUser(orgA, "org_admin");
+  b = await makeUser(orgB, "org_admin");
+  await makePage(orgA, (await makeProject(orgA)).id);
+
+  const p = await makeProject(orgB);
+  bProjectId = p.id;
+  const pg = await makePage(orgB, p.id, { stage: "internal_review" });
+  bPageId = pg.id;
+  const [art] = await db
+    .insert(artifact)
+    .values({ organizationId: orgB, pageId: pg.id, kind: "build", title: "Build" })
+    .returning();
+  if (!art) throw new Error("artifact insert failed");
+  bArtifactId = art.id;
+  await db
+    .insert(comment)
+    .values({ organizationId: orgB, pageId: pg.id, authorId: b.userId, body: "secret" });
+});
+
+describe("tenant isolation", () => {
+  it("lists only the caller's projects", async () => {
+    const ids = (await listProjects(a)).map((p) => p.id);
+    expect(ids).not.toContain(bProjectId);
+    const summaries = await listProjectSummaries(a);
+    expect(summaries.map((p) => p.id)).not.toContain(bProjectId);
+    // Org A's counts never include org B's pages or bugs.
+    expect(summaries.reduce((n, p) => n + p.pageCount, 0)).toBe(1);
+  });
+
+  it("hides another org's project and pages", async () => {
+    await expect(getProject(a, bProjectId)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(listPages(a, bProjectId)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(getPageDetail(a, bPageId)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("cannot transition another org's page", async () => {
+    await expect(transitionPage(a, bPageId, "done")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("cannot request exceptions on another org's page", async () => {
+    await expect(
+      requestException(a, bPageId, {
+        gate: "done",
+        scope: ["internal_approved"],
+        reason: "x",
+        condition: "y",
+      }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("cannot decide another org's exception", async () => {
+    const requester = await makeUser(b.organizationId, "developer");
+    await makeProjectMember(requester, bProjectId);
+    const ex = await requestException(requester, bPageId, {
+      gate: "done",
+      scope: ["internal_approved"],
+      reason: "Client away",
+      condition: "Approve on return",
+    });
+    await expect(decideException(a, ex.id, "approved")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("cannot version another org's artifact or approve its page", async () => {
+    await expect(recordArtifactVersion(a, bArtifactId, { label: "v1" })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(
+      recordApproval(a, bPageId, { scope: "internal", decision: "approved" }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("cannot set links or file, move, assign or list bugs in another org", async () => {
+    await expect(
+      setPageLink(a, bPageId, "build", "https://staging.example.com"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      reportDefect(a, bPageId, { title: "x", severity: "minor" }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    const bug = await reportDefect(b, bPageId, { title: "Their bug", severity: "minor" });
+    await expect(updateDefectStatus(a, bug.id, "in_progress")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(assignDefect(a, bug.id, a.userId)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(listDefects(a, bProjectId)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("cannot attach, read attachments, see history or report on another org's bugs", async () => {
+    const bug = await reportDefect(b, bPageId, {
+      title: "Bug with a screenshot",
+      severity: "minor",
+    });
+    const [file] = await db
+      .insert(defectAttachment)
+      .values({
+        organizationId: b.organizationId,
+        defectId: bug.id,
+        fileName: "shot.png",
+        contentType: "image/png",
+        size: 1,
+        storagePath: "nowhere/shot.png",
+        uploadedById: b.userId,
+      })
+      .returning();
+    if (!file) throw new Error("attachment insert failed");
+    const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "x.png", {
+      type: "image/png",
+    });
+    await expect(addDefectAttachments(a, bug.id, [png])).rejects.toBeInstanceOf(NotFoundError);
+    await expect(readDefectAttachment(a, file.id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(getDefectHistory(a, bug.id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(getBugReportData(a, bProjectId)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("shows and marks only notifications from the caller's own org", async () => {
+    // Same user id, wrong org: the org filter alone must hide it.
+    const [n] = await db
+      .insert(notification)
+      .values({
+        organizationId: b.organizationId,
+        userId: a.userId,
+        kind: "defect.assigned",
+        title: "Not yours",
+      })
+      .returning();
+    if (!n) throw new Error("notification insert failed");
+    const mine = await listMyNotifications(a);
+    expect(mine.rows.map((r) => r.id)).not.toContain(n.id);
+    await markNotificationsRead(a, [n.id]);
+    const after = await db.query.notification.findFirst({ where: (t, { eq }) => eq(t.id, n.id) });
+    expect(after?.readAt).toBeNull();
+  });
+
+  it("cannot mark another org's checks or change its SEO scope", async () => {
+    const [item] = await db
+      .insert(checklistItem)
+      .values({
+        organizationId: b.organizationId,
+        pageId: bPageId,
+        kind: "qa",
+        label: "Performance",
+        mandatory: true,
+      })
+      .returning();
+    if (!item) throw new Error("checklist insert failed");
+    await expect(updateChecklistItem(a, item.id, { status: "passed" })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(setProjectSeoOwner(a, bProjectId, "our_team")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    const after = await db.query.checklistItem.findFirst({
+      where: (t, { eq }) => eq(t.id, item.id),
+    });
+    expect(after?.status).toBe("unrun");
+  });
+
+  it("cannot staff, assign or read documents in another org's project", async () => {
+    const [pm] = await db
+      .insert(projectMember)
+      .values({
+        organizationId: b.organizationId,
+        projectId: bProjectId,
+        userId: b.userId,
+        role: "developer",
+      })
+      .returning();
+    if (!pm) throw new Error("project member insert failed");
+    await expect(setProjectLead(a, pm.id, true)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(assignPageRole(a, bPageId, "developer", null)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    const file = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], "plan.pdf", {
+      type: "application/pdf",
+    });
+    await expect(addProjectDocuments(a, bProjectId, [file])).rejects.toBeInstanceOf(NotFoundError);
+    await expect(listProjectDocuments(a, bProjectId)).rejects.toBeInstanceOf(NotFoundError);
+    const [doc] = await addProjectDocuments(b, bProjectId, [file]);
+    if (!doc) throw new Error("document upload failed");
+    await expect(readProjectDocument(a, doc.id)).rejects.toBeInstanceOf(NotFoundError);
+    const after = await db.query.projectMember.findFirst({ where: (t, { eq }) => eq(t.id, pm.id) });
+    expect(after?.isLead).toBe(false);
+  });
+
+  it("cannot name another org's member as team lead", async () => {
+    const bDev = await makeUser(b.organizationId, "developer");
+    const row = await db.query.member.findFirst({ where: eq(member.userId, bDev.userId) });
+    await expect(setTeamLead(a, row?.id ?? "", true)).rejects.toBeInstanceOf(NotFoundError);
+    const after = await db.query.member.findFirst({ where: eq(member.userId, bDev.userId) });
+    expect(after?.isLead).toBe(false);
+  });
+
+  it("cannot add, tick or remove another org's development tasks", async () => {
+    await expect(addWorkItem(a, bPageId, { title: "x", type: "frontend" })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    const w = await addWorkItem(b, bPageId, { title: "Hero", type: "frontend" });
+    await expect(setWorkItemState(a, w.id, "done")).rejects.toBeInstanceOf(NotFoundError);
+    await expect(removeWorkItem(a, w.id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(startWorkItem(a, w.id)).rejects.toBeInstanceOf(NotFoundError);
+    const after = await db.query.workItem.findFirst({ where: eq(workItem.id, w.id) });
+    expect(after?.done).toBe(false);
+    expect(after?.startedAt).toBeNull();
+  });
+
+  it("cannot read time on another org's pages or project", async () => {
+    await expect(getPageTime(a, bPageId)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(getProjectTime(a, bProjectId)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("cannot read, record or withdraw another org's kickoff", async () => {
+    await expect(getKickoff(a, bProjectId)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(recordKickoff(a, bProjectId, "x")).rejects.toBeInstanceOf(NotFoundError);
+    await expect(clearKickoff(a, bProjectId, "x")).rejects.toBeInstanceOf(NotFoundError);
+    expect((await getKickoff(b, bProjectId)).approvedAt).toBeNull();
+  });
+
+  it("still works for the owning org", async () => {
+    const detail = await getPageDetail(b, bPageId);
+    expect(detail.page.id).toBe(bPageId);
+  });
+});
+
+async function makeProjectMember(ctx: Ctx, projectId: string) {
+  await db.insert(projectMember).values({
+    organizationId: ctx.organizationId,
+    projectId,
+    userId: ctx.userId,
+    role: ctx.role,
+  });
+}

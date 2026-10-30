@@ -1,0 +1,12 @@
+# Supply-chain hardening: refuse packages published less than 3 days ago
+minimumReleaseAge: 4320
+onlyBuiltDependencies:
+  - esbuild
+  - sharp
+  - unrs-resolver
+overrides:
+  # GHSA-67mh-4wv8-2f99: drizzle-kit pulls a legacy esbuild via @esbuild-kit
+  "esbuild@<0.25.0": "^0.25.12"
+peerDependencyRules:
+  allowedVersions:
+    eslint: "10"

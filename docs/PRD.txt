@@ -1,0 +1,724 @@
+
+RUYALAB
+RuyaFlow
+Product Requirements Document
+The evidence-driven website delivery operating system
+PRODUCT PROMISEKnow what is ready, what is blocked, what remains, who owns the next action, and whether a website page is genuinely ready to ship—without chasing the team across disconnected tools.
+
+Document field
+Value
+Version
+1.0 — Product strategy and MVP specification
+Prepared for
+RuyaLab
+Category
+B2B SaaS / Website delivery operations
+Initial customer
+Small and midsize web development agencies
+Primary interface
+Table-first workspace with expandable page detail panels
+Status
+Proposed baseline for discovery, design and implementation
+Date
+28 October 2026
+
+This PRD is a decision-making document. Product assumptions, integrations and targets must be validated with pilot customers before being treated as commitments.
+
+1. Executive summary
+RuyaFlow is a table-first, AI-assisted website delivery platform for agencies coordinating design, content, frontend/backend development, QA, client feedback and launch. It is not another generic task board. Its core value is a connected, evidence-backed model of delivery at page level.
+A project manager should open one operational table and understand each page’s owner, stage, blockers, missing inputs, remaining effort, automated verification, QA defects, client approval and release readiness. Clicking a row reveals the full context: history, comments, assets, design references, staging builds and approvals.
+NORTH STARReduce the coordination and rework required to deliver a website by turning handoffs, quality checks, dependencies and approvals into a visible, auditable workflow.
+
+1.1 Product principles
+Table-first, not board-first: dense, scannable operations are the default.
+Evidence over assertion: reported progress and verified results remain separate.
+Human accountability: AI recommends; authorized people approve consequential exceptions.
+No silent failures: missing content, failed tests and unresolved blockers remain visible.
+Traceability: approvals and changes are versioned and auditable.
+Integrate, do not replace: connect Figma, Git providers and browser automation.
+Configurable gates: teams adapt rules while maintaining explicit, controlled exceptions.
+2. Problem statement
+Website delivery spans roles and handoffs. Project managers inspect multiple tools to determine whether a page is genuinely ready. Work is delayed by missing content, unclear ownership, non-responsive designs, API dependencies, untracked change requests and incomplete QA.
+Problem
+Typical consequence
+RuyaFlow response
+Status fragmented across tools
+Managers chase updates and rebuild project status manually
+Unified page register, activity timeline and role-specific views
+Incomplete design handoff
+Developers discover missing assets, mobile layouts or content late
+Design readiness checks and exception approvals
+Self-reported progress
+Completion percentage does not prove quality
+Separate implementation, verification, QA and acceptance
+Disconnected QA
+Bugs lack context, ownership or retest history
+Evidence-linked defect lifecycle tied to page/build
+Unstructured client feedback
+Requests are lost or scope and defects are confused
+Versioned approvals and classified change requests
+Ambiguous release readiness
+Incomplete work can be treated as finished
+Policy-based release gates and auditable exceptions
+
+3. Vision, positioning and outcomes
+3.1 Vision
+Become the delivery intelligence layer that helps web agencies ship websites with less coordination overhead, less avoidable rework and greater confidence in quality and launch readiness.
+3.2 Positioning
+POSITIONING STATEMENTFor web development agencies coordinating designers, developers, QA and clients across many pages, RuyaFlow connects every page’s requirements, implementation, tests and approvals in one accountable workflow.
+
+3.3 Outcomes to prove
+Reduce time project managers spend chasing updates and preparing status reports.
+Reduce incomplete design-to-development handoffs.
+Improve visibility into blockers, remaining work and delivery risk.
+Reduce escaped defects and repeated QA cycles.
+Make client approvals and change impacts traceable.
+Improve on-time delivery without excessive employee-reporting overhead.
+4. Target customers and jobs to be done
+Segment
+Priority
+Need
+Small/midsize web agencies (roughly 5–50 delivery staff)
+Initial ICP
+Coordinate multiple live websites and repeatable roles without heavy process overhead
+Freelancer collectives / small studios
+Secondary
+Lightweight but disciplined handoffs and approvals
+In-house marketing/web teams
+Later
+Coordinate content, design, development and stakeholder review
+Large enterprise engineering orgs
+Not initial focus
+Complex permissions, compliance, portfolio management and integrations
+
+4.1 Primary personas
+Persona
+Primary job
+Success looks like
+Agency owner / delivery director
+Understand portfolio health, workload and risk
+Fewer surprises; reliable delivery and margin visibility
+Project manager
+Coordinate dependencies, people, decisions and deadlines
+One accurate view; less chasing and manual reporting
+Designer / creative lead
+Hand off approved, implementation-ready designs
+Clear requirements and fewer late questions
+Frontend/backend developer
+Implement pages and integrations against criteria
+Known dependencies, realistic remaining effort, less rework
+QA tester
+Validate acceptance criteria and report reproducible defects
+Clear test scope, evidence, ownership and retest workflow
+Client reviewer
+Review and approve the correct version
+Clear feedback, visible status and fewer misunderstandings
+
+4.2 Jobs to be done
+When a website starts, I need a consistent structure so the team does not reinvent the process.
+When a page is handed to development, I need to know whether design, content, assets and dependencies are ready.
+When work is underway, I need a trustworthy view of what remains and why delivery is blocked.
+When QA starts, I need to know what is in scope, what was tested and what failed.
+When a client requests a change, I need to distinguish defects from new scope and understand the impact.
+Before launch, I need evidence that required checks and approvals are complete.
+5. Product scope and non-goals
+5.1 MVP must include
+Organization, users, roles and project-level permissions.
+Project setup, sitemap/page register and reusable project templates.
+Table-first workspace with sorting, filters, saved views, inline edits and expandable details.
+Page lifecycle, assignments, dependencies, deadlines, blockers and status history.
+Design links, content/assets checklist, technical notes, API/database references and staging URL/build reference.
+Comments, @mentions, notifications and decision/approval history.
+Design-handoff checklist, missing-input detection and manager-approved exceptions.
+Developer workbench with tasks, remaining-effort estimate, implementation status and evidence.
+QA defect register, severity, reproduction steps, attachments, assignment, fix and retest lifecycle.
+Client review/approval with versioned feedback and change-request classification.
+Basic browser-test integration and transparent readiness calculation.
+Audit logs, basic dashboards and exportable project status.
+5.2 Explicit non-goals for MVP
+Replacing Figma or creating a proprietary design editor.
+Replacing GitHub/GitLab, CI/CD or a full issue tracker.
+Building a proprietary browser automation engine.
+Supporting every project type or department from day one.
+Fully autonomous assignment, scope changes, external messaging or release decisions.
+Claiming AI can guarantee visual correctness or infer true completion from code alone.
+Advanced predictive forecasting before sufficient trustworthy historical data exists.
+6. Core experience and information architecture
+6.1 Primary navigation
+Area
+Purpose
+Portfolio
+All projects, delivery risk, overdue approvals, workload and cross-project blockers
+Projects
+Project list, templates, configuration and project health
+Project workspace
+Page register table, saved views, milestones, dependencies and activity
+My Work
+Assigned tasks, blockers, questions, deadlines and next actions
+Design Handoff
+Design links, handoff checklist, content/asset readiness and exceptions
+QA Center
+Test runs, defect queue, retests and release-blocking issues
+Client Review
+Client-facing page list, staging links, approvals and change requests
+Reports
+Delivery performance, defect trends, cycle times and exports
+Settings
+Members, roles, workflow templates, policies, integrations and notifications
+
+6.2 Table-first UX requirements
+Page register is the default operational view; Kanban is optional, not primary.
+Rows represent website pages or defined delivery units; columns are configurable within safe limits.
+Clicking a row opens a side panel or expanded details with Overview, Design, Development, QA, Client Review, Dependencies and Activity.
+Support search, multi-column sort, filters, saved views, bulk actions, keyboard-friendly navigation and inline editing.
+Use text labels as well as color for status.
+Switch between page, task, defect and milestone registers without losing project context.
+Show evidence source and last-updated time for computed status and scores.
+Desktop-first experience; tablet remains usable, while mobile can use a simplified view.
+7. End-to-end workflow
+Stage
+Entry criteria
+Work performed
+Exit gate
+1. Intake &amp; setup
+Approved request or kickoff
+Scope, sitemap, owners, stack, database/API/CMS, environments, dates and acceptance criteria
+Project baseline approved
+2. Design &amp; content readiness
+Page requirements identified
+Design link/version, layout standards, responsive frames, content/assets and dependencies reviewed
+Ready for development or approved exception
+3. Development
+Required handoff gate passed
+Frontend/backend implementation, code references, remaining effort, responsive work and checks
+Implementation submitted with evidence
+4. QA
+Reviewable build and test scope
+Automated tests, manual checks, defects, retests and regression validation
+QA passed or explicitly accepted exceptions
+5. Client review
+Reviewable staging build
+Client comments, approval or categorized change requests
+Version-specific client approval
+6. Final QC &amp; release
+Required QA and client approvals recorded
+Regression, content, release prerequisites, production smoke checks and handover
+Release approved and verified
+7. Maintenance
+Website released
+Warranty issues, follow-up defects, updates and future change requests
+Ongoing service workflow
+
+Workflow transitions are configurable by organization and project template. Mandatory gates, permitted exceptions and authorized approvers must be explicit.
+8. Functional requirements
+8.1 Project and page management
+ID
+Requirement
+Priority
+Acceptance criteria
+PRJ-01
+Create project from blank setup or template
+P0
+Project has owner, dates, scope, workflow and team.
+PRJ-02
+Create/import sitemap and page rows
+P0
+Pages have unique IDs, names, URLs/slugs where known, owners and stage.
+PRJ-03
+Configure stack and technical references
+P0
+Store CMS, framework, database/API references, environments and docs.
+PRJ-04
+Support page dependencies and shared components
+P0
+Dependencies are visible; blocked downstream work is identified.
+PRJ-05
+Support inline edits, sorting, filters and saved views
+P0
+Common fields can be updated without opening each page.
+PRJ-06
+Maintain event history for important changes
+P0
+Actor, timestamp, old/new value and reason are recorded where applicable.
+
+8.2 Design readiness and exception management
+ID
+Requirement
+Priority
+Acceptance criteria
+DSN-01
+Attach Figma file/frame and design version
+P0
+Page links to a specific design artifact/version when available.
+DSN-02
+Run configurable design handoff checklist
+P0
+Checks cover required frames, assets, content, responsive requirements and team standards.
+DSN-03
+Detect Auto Layout signals when metadata is available
+P1
+Reports checked scope and evidence; does not assume every element requires Auto Layout.
+DSN-04
+Flag missing content/assets and placeholder use
+P0
+Items have owner, status, impact and replacement requirement.
+DSN-05
+Request manager exception for failed mandatory gates
+P0
+Reason, scope, approver, expiry/condition and audit trail are recorded.
+DSN-06
+Detect design changes after handoff
+P1
+Change is surfaced and impacted downstream work is marked for review.
+
+8.3 Development workbench
+ID
+Requirement
+Priority
+Acceptance criteria
+DEV-01
+Show assigned pages, dependencies, criteria and next action
+P0
+Developer sees relevant work and blockers.
+DEV-02
+Capture remaining effort and confidence
+P0
+Estimate is separate from actual time and AI prediction.
+DEV-03
+Track implementation checklist by page
+P0
+Desktop/mobile, functionality, accessibility and code checks are configurable.
+DEV-04
+Link PR/commit/build where integrated
+P1
+Evidence links are associated with page and build/version.
+DEV-05
+Request clarification or report blocker
+P0
+Blocker has reason, affected work, owner and notification path.
+DEV-06
+Submit implementation for QA
+P0
+Submission records version/build, checklist and known limitations.
+
+8.4 QA and defect management
+ID
+Requirement
+Priority
+Acceptance criteria
+QA-01
+Define test plan per page/template
+P0
+Required viewport sizes, functional checks and acceptance criteria are explicit.
+QA-02
+Execute browser-test runs
+P1
+Test run records environment, version, timestamp, results and evidence.
+QA-03
+Report defects with reproducible evidence
+P0
+Defect includes title, severity, steps, expected/actual, page, build and attachment.
+QA-04
+Support fix, retest, reopen and close lifecycle
+P0
+Closed defects retain history and can be reopened with reason.
+QA-05
+Compute test coverage and verification score
+P1
+Passed, failed, skipped and unrun checks are visible; denominator is explicit.
+QA-06
+Allow QA to start with explicit exclusions
+P0
+Unfinished areas are excluded/blocked, never falsely marked passed.
+
+8.5 Client approval and change control
+ID
+Requirement
+Priority
+Acceptance criteria
+CLI-01
+Share page/build-specific review link
+P0
+Reviewer identifies version and submits feedback.
+CLI-02
+Record approve, reject or request changes
+P0
+Decision, reviewer, timestamp and reviewed version are stored.
+CLI-03
+Classify change requests
+P0
+Types include design, development, content, defect and scope change.
+CLI-04
+Estimate impact and request authorization
+P1
+Scope and schedule/cost impacts can be reviewed before acceptance.
+CLI-05
+Invalidate affected gates after meaningful changes
+P0
+Relevant QA/client approvals return to review when artifacts or code change.
+
+8.6 Collaboration and notifications
+Comments can attach to a project, page, design, test run, defect or change request.
+@mentions notify the mentioned user and link to relevant context.
+Notification rules support in-app and email delivery with preferences for non-critical events.
+Blocker, failed gate, overdue approval and release-risk events trigger configurable notifications.
+Decision records capture question, options, decision, decision-maker and affected scope.
+Activity feeds distinguish human actions, automated checks and AI recommendations.
+9. AI and automation specification
+9.1 Capabilities by maturity
+Capability
+Phase
+Inputs
+Output and safeguards
+Handoff completeness assistant
+MVP-lite
+Page brief, design metadata, asset/content checklist
+Missing items and suggested questions; user confirms ambiguous findings.
+Blocker/next-action summary
+MVP-lite
+Dependencies, status, dates, comments and events
+Evidence-linked explanation and recommended owner/action.
+Auto Layout analysis
+P1
+Authorized Figma metadata and team rules
+Checks only available metadata; reports scope and limitations.
+Responsive/browser automation
+P1 integration
+Staging URL, viewport matrix, test cases
+Pass/fail/skip with logs/screenshots; not equivalent to full visual QA.
+Visual comparison assistance
+Later
+Approved reference and staging screenshots
+Potential differences ranked for human review; false positives expected.
+ETA/risk forecasting
+Later
+Remaining work, dependencies, capacity and history
+Range with confidence and factors; no unsupported certainty.
+Assignment recommendations
+Later
+Skills, capacity, role and availability
+Suggestions only; manager or team member confirms.
+
+9.2 AI safety and quality rules
+AI must cite project artifacts, fields or test evidence supporting material recommendations.
+If evidence is missing or ambiguous, say so rather than inventing a status.
+Generated summaries and estimates must be labeled and distinguished from verified facts.
+AI cannot silently approve gates, waive critical defects, change scope or authorize release.
+Human overrides require a reason for material gate exceptions and are recorded.
+Send only necessary data to connected AI services; define retention and access rules.
+Never treat source-code generation volume as proof of quality or developer performance.
+9.3 Readiness model
+RuyaFlow must not expose one unexplained completion percentage. Display separate measures and a gate state. A configurable readiness score may summarize evidence, but mandatory blockers override the score.
+Measure
+Meaning
+Must not imply
+Implementation progress
+Completion of defined implementation work items
+That work is correct or tested
+Verification coverage
+Share of required checks with recorded results
+That all required checks passed
+Automated test result
+Passed/failed/skipped/unrun checks for a specific build
+That manual or visual quality is guaranteed
+QA status
+Defects by severity and retest state
+That no unknown defects exist
+Approval status
+Recorded manager/client decisions for a version
+That later changes remain approved
+Release readiness
+Whether mandatory release criteria pass
+A guarantee of zero risk
+
+RECOMMENDED GATE LOGICA page is ready for QA only when a reviewable build exists, test scope is defined, and mandatory handoff requirements are satisfied or explicitly excepted. A page is ready for release only when mandatory release criteria pass, critical blockers are resolved or formally handled under policy, and approvals match the version being released.
+
+10. Roles, permissions and governance
+Role
+Typical permissions
+Organization admin
+Manage organization, users, integrations, global templates and security settings
+Project manager
+Manage scope, assignments, dates, workflow configuration and authorized exceptions
+Design lead / designer
+Manage design artifacts, handoff checklist, design comments and exception requests
+Developer / technical lead
+Manage implementation status, technical dependencies, build evidence and blocker requests
+QA lead / tester
+Manage test plans, test runs, defects, retests and QA sign-off
+Client reviewer
+Access explicitly shared review scope, comment, request changes and approve assigned versions
+Read-only stakeholder
+View permitted project data and reports
+
+Permissions must be enforced server-side, scoped by organization/project, and tested for cross-tenant isolation. Client access must not expose internal comments, private technical notes or unrelated project data.
+11. Conceptual data model
+Entity
+Purpose / key relationships
+Organization
+Tenant, billing plan, policies, members and integrations
+User &amp; Membership
+Identity, role, project access and notification preferences
+Project
+Scope, dates, template, stack, environment references and settings
+Page / Delivery Unit
+Sitemap item, URL, owners, stage, acceptance criteria and calculated state
+Work Item
+Implementation, content, design, backend, QA or other task attached to page/project
+Dependency
+Directed relationship between pages, components, tasks or gates
+Artifact / Version
+Design reference, content asset, build, PR, screenshot, document or review version
+Gate / Policy
+Required criteria, allowed transitions, approvers and exception rules
+Test Plan / Run / Result
+Test scope, environment, build, individual outcomes and evidence
+Defect
+Severity, reproduction, status, owner, affected version and retest history
+Comment / Mention
+Discussion attached to an entity, with notification state
+Approval / Change Request
+Decision, reviewer, version, classification, impact and audit data
+Activity Event / Audit Record
+Who or what changed an entity, when, and why
+AI Recommendation
+Evidence references, generated output, confidence where available, disposition and feedback
+
+12. Suggested technical architecture
+Optimize for a reliable workflow product, traceable state changes, integration resilience and background automation. Avoid unnecessary microservices at the start.
+Layer
+Recommended direction
+Notes
+Web application
+Next.js App Router, React, strict TypeScript, Tailwind CSS
+Table-heavy UI; accessible interactions and stable URLs for views
+API/domain layer
+Typed server-side services and documented API contracts
+Centralize authorization, gate transitions and business rules
+Database
+PostgreSQL
+Relational data, transactions, tenant isolation, audit history and reporting
+Background jobs
+Queue/worker system
+Browser tests, notifications, sync, scheduled checks and AI tasks
+Browser automation
+Playwright workers
+Isolated test environments, timeouts, retry policy, screenshots and logs
+Artifact storage
+Object storage with signed access
+Screenshots, attachments, reports and evidence retention
+Integrations
+Figma first; GitHub/GitLab and deployment providers next
+Scoped tokens, webhooks, retries and idempotency
+AI layer
+Provider-agnostic service with structured outputs
+Prompt/version tracking, evidence references, evaluation and safe fallbacks
+Observability
+Structured logs, metrics, tracing and alerts
+Failed jobs, stale syncs, flaky automation and latency
+
+These are recommendations, not hard requirements. Confirm backend framework, hosting region, security needs and budget during technical discovery.
+13. Non-functional requirements
+Area
+Requirement / initial target
+Performance
+Target p95 initial data response under 2 seconds for typical pilot project views, excluding slow third-party integrations.
+Availability
+Define service target after deployment architecture and support expectations are known.
+Security
+TLS in transit, encryption at rest where supported, secure sessions, least privilege and server-side authorization.
+Tenant isolation
+Every query and background job is scoped to the correct organization; automated isolation tests are mandatory.
+Auditability
+Record gate transitions, approvals, exceptions, access changes and release decisions with actor/time.
+Accessibility
+Target WCAG 2.2 AA for core workflows; keyboard operation, labels, focus and non-color cues.
+Reliability
+Idempotent webhooks/jobs, bounded retries, dead-letter handling and visible failures.
+Data retention
+Configurable retention for test artifacts and attachments; defined deletion/export policy.
+Privacy
+Document provider scopes and AI data handling; avoid sending unrelated project data to AI services.
+Browser support
+Support current major versions of Chrome, Edge, Firefox and Safari subject to test coverage.
+
+14. Success metrics and validation
+14.1 North-star candidate
+NORTH-STAR CANDIDATEPercentage of tracked pages that reach client-approved release with required evidence and without reopening due to a preventable missed gate. Define denominator and exception policy with pilot agencies.
+
+14.2 Product metrics
+Metric
+Definition
+Why it matters
+Time to handoff-ready
+Time from design submission to passing handoff gate
+Measures readiness and avoidable waiting
+Blocked time per page
+Time in blocked state, by reason and owner
+Shows where delivery stalls
+QA cycle time
+Time from first QA submission to accepted QA result
+Measures defect and rework efficiency
+Escaped defect rate
+Defects found after agreed release gate per release/page
+Measures quality controls
+Approval latency
+Time from client review request to decision
+Identifies external dependencies
+Manager coordination time
+Weekly time chasing updates and consolidating status
+Tests main value proposition
+Weekly active project teams
+Teams completing meaningful workflow actions weekly
+Measures sustained adoption
+Paid conversion and retention
+Trial-to-paid and retained paying organizations
+Validates commercial viability
+
+14.3 Pilot success criteria
+These are hypotheses to validate, not established benchmarks:
+Interview at least 5 agencies before finalizing scope; aim for 3–5 live pilot agencies.
+Pilot teams can manage one real website end-to-end without duplicating the same workflow in a status spreadsheet.
+Users can identify blockers, owners, required evidence and next action from the page register.
+Measure baseline versus pilot coordination time, handoff completeness, QA cycle time and escaped defects.
+At least some pilot agencies agree to pay or make a clear purchase-intent commitment before major expansion.
+Investigate frequent manual overrides; repeated exceptions may indicate poor workflow rules.
+15. Monetization and go-to-market
+15.1 Pricing hypothesis
+Start with a hybrid pricing hypothesis: organization/team plan with defined active-project and seat limits, then higher tiers for capacity, automation and governance. Validate willingness to pay through interviews and paid pilots before publishing fixed prices.
+Tier concept
+Potential audience
+Value boundary
+Starter
+Small studio
+Core table workflow, limited active projects, manual QA tracking
+Agency
+Small/midsize agency
+More active projects, templates, integrations, client review and automation
+Scale
+Larger delivery organization
+Advanced permissions, portfolio analytics, governance, audit exports and expanded limits
+
+15.2 Go-to-market wedge
+Target agencies delivering marketing websites and landing pages with designers, developers, QA and external clients.
+Lead with fewer incomplete handoffs, less status chasing and trustworthy page-by-page release visibility.
+Use founder-led discovery and onboarding; import one sitemap and one live project as activation.
+Offer a paid pilot with baseline and success measures.
+Build case studies around measured time saved, fewer handoff gaps and improved QA cycle time—not AI claims alone.
+Use templates to support repeatable adoption across common CMS and frontend stacks.
+16. Competitive positioning
+RuyaFlow will compete with general project-management platforms and specialist tools covering parts of agency workflow, QA or client review. The goal is not to claim competitors lack every listed feature; it is to deliver a more coherent workflow for page-level website delivery.
+Alternative category
+Existing strength
+RuyaFlow intended wedge
+General PM (e.g. ClickUp)
+Flexible tasks, docs, dashboards and collaboration
+Opinionated website page lifecycle and evidence-based gates
+Issue/engineering tracking (e.g. Jira)
+Detailed issue workflows and engineering ecosystem
+Designer/QA/client-friendly delivery context and page readiness
+Agency workflow tools
+Templates, client collaboration and milestones
+Connected readiness evidence, dependencies and quality gates
+QA/visual review tools
+Specialized testing or visual feedback
+Connect findings to implementation, approval and release
+
+A formal competitor matrix and pricing review should be conducted before launch. Positioning claims must be based on current, verified product behavior.
+17. Roadmap and release sequencing
+Phase
+Scope
+Exit condition
+Discovery
+Interviews, workflow mapping, prototype, data model and pilot commitments
+Repeated pain validated and agencies agree to pilot
+MVP
+Projects/pages, table UX, roles, dependencies, comments, approvals, defects and audit history
+A real project can be tracked end-to-end
+Quality automation
+Figma metadata, browser tests, readiness evidence and results UI
+Automation is reliable enough for pilot and reports limitations
+Delivery intelligence
+Blocker summaries, missing-input assistant, change-impact suggestions and ETA ranges
+Recommendations evaluated against outcomes and trusted by users
+Scale
+Git/deployment integrations, portfolio analytics, permissions and more templates
+Retention and expansion justify broader investment
+
+18. Risks and mitigations
+Risk
+Impact
+Mitigation
+Scope expands into generic PM
+Slow delivery and weak differentiation
+Keep website delivery and page readiness as the wedge.
+AI false positives/hallucinations
+Loss of trust and blocked work
+Evidence-linked output, deterministic checks, human overrides and evaluations.
+Figma/API limitations
+Incomplete or brittle analysis
+Validate API access early; distinguish unavailable checks from failed checks.
+Flaky browser tests
+False failures and frustration
+Isolated environments, bounded retries, stable selectors and flaky/unrun states.
+Tracking feels like surveillance
+Low adoption and distorted estimates
+Track work/evidence transparently; avoid individual productivity scoring.
+Clients resist another tool
+Approval workflow stays fragmented
+Simple, secure review links and low-friction access.
+Poor historical data harms forecasts
+Misleading ETA claims
+Start with transparent estimates; forecast only when data is sufficient.
+Integration/security incident
+Customer trust and business risk
+Least privilege, token protection, tenant isolation, audit and incident response.
+
+19. Open questions for discovery
+Which site types should be supported first: WordPress, Webflow, Shopify, custom Next.js or a limited subset?
+Should pages be the primary unit, with components, templates, integrations and non-page tasks also first-class?
+Which Figma API signals are accessible and reliable for planned design-readiness checks?
+Which automated browser checks are consistently valuable across pilot projects?
+How should client access, branding, external reviewers and approval identity work?
+What data should be retained for screenshots, AI prompts, code references and client feedback?
+What is the acceptable cost per automated test run and AI-assisted analysis?
+Which measurable result is valuable enough that agencies will pay?
+20. MVP acceptance checklist
+☐ Admin can create organization, invite users and assign roles.
+☐ Project manager can create a project from a template and build/import a sitemap.
+☐ Page register supports filtering, sorting, saved views and expandable details.
+☐ Each page records owners, dependencies, references, status and history.
+☐ Design handoff can pass, fail or request an auditable manager exception.
+☐ Missing content and placeholders remain visible until replaced or explicitly accepted.
+☐ Developer can submit a version/build and record implementation status and remaining effort.
+☐ QA can report, assign, retest, reopen and close defects with evidence.
+☐ Client approval is tied to the reviewed page/build version.
+☐ Material design/code change triggers relevant review or regression gate.
+☐ System separates implementation progress, test coverage, QA, approval and release readiness.
+☐ Critical transitions are permission-checked and audit-logged.
+☐ Automated tests verify tenant isolation, permissions and core workflow transitions.
+☐ Project can be exported with status, blockers, defects and approvals.
+21. Final recommendation
+Build RuyaFlow as an evidence-driven website delivery operating system—not another general task manager. Make the page register, workflow gates, exception handling, QA defect lifecycle and client approvals exceptionally reliable first. Add AI only where it reduces coordination effort or identifies real risk with traceable evidence.
+DEFINITION OF A GREAT RUYAFlowA project manager can open one table, select any page, and immediately see what is complete, what remains, what evidence supports that status, what blocks progress, who owns the next action, what requires approval, and whether the current version is safe to move forward.
+
+The next step is customer validation: run the workflow against real agency projects, measure before/after impact, and use the results to prioritize automation and AI investment.
+Appendix A — Glossary
+Term
+Definition
+Delivery unit
+A page, shared component, integration or other separately tracked unit of website delivery.
+Gate
+Policy-defined criteria that must pass or be explicitly excepted before transition.
+Exception
+Authorized, auditable decision to proceed despite a failed or unmet criterion.
+Evidence
+Test result, artifact, approval, build reference, checklist result or other traceable support for a status.
+Readiness score
+Summary of defined criteria; never a substitute for mandatory blockers or detailed evidence.
+Escaped defect
+Defect found after the agreed gate or release point where it should have been detected.
+Change request
+Proposed modification to design, implementation, content, scope or accepted behavior after baseline approval.
+
+

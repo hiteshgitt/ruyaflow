@@ -1,0 +1,1 @@
+ALTER TABLE "member" ADD COLUMN "is_lead" boolean DEFAULT false NOT NULL;

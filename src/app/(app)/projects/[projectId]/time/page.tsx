@@ -1,0 +1,253 @@
+import { ChevronLeft } from "lucide-react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Suspense } from "react";
+import { StatusChip } from "@/components/status-chip";
+import { Skeleton } from "@/components/ui/skeleton";
+import { STAGE_LABEL } from "@/lib/display";
+import { TIMED_STAGES, formatDuration } from "@/lib/time";
+import { can } from "@/server/auth/permissions";
+import { getCtx } from "@/server/auth/session";
+import { projectCtx } from "@/server/services/access";
+import { getProject } from "@/server/services/pages";
+import { getProjectTime } from "@/server/services/time";
+
+export const metadata: Metadata = { title: "Time on pages · RuyaFlow" };
+
+export default function TimePage({ params }: PageProps<"/projects/[projectId]/time">) {
+  return (
+    <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6">
+      <Suspense fallback={<Skeleton className="h-96 rounded-2xl" />}>
+        <Time params={params} />
+      </Suspense>
+    </div>
+  );
+}
+
+const th = "px-4 py-2.5 text-left text-xs font-bold tracking-wide text-ink-muted uppercase";
+const td = "px-4 py-2.5 tabular-nums";
+
+async function Time({ params }: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await params;
+  const { ctx } = await getCtx();
+  const [project, scoped] = await Promise.all([
+    getProject(ctx, projectId),
+    projectCtx(ctx, projectId),
+  ]);
+  const back = (
+    <Link
+      href={`/projects/${projectId}`}
+      className="inline-flex w-fit items-center gap-1 rounded-full text-sm font-semibold text-ink-muted hover:text-ink"
+    >
+      <ChevronLeft aria-hidden className="size-4" />
+      {project.name}
+    </Link>
+  );
+  if (!can(scoped, "project:manage"))
+    return (
+      <>
+        {back}
+        <p className="mt-4 text-sm text-ink-muted">
+          Only project managers can see time across the project.
+        </p>
+      </>
+    );
+
+  const { pages, people, taskPeople, doneWithoutStart } = await getProjectTime(ctx, projectId);
+
+  return (
+    <>
+      {back}
+      <h1 className="mt-2 text-xl font-extrabold tracking-tight">Time on pages</h1>
+      <p className="mt-1 max-w-3xl text-sm text-ink-muted">
+        Calendar time each page spent in each stage, and who held it — rebuilt from the activity
+        log. It is elapsed time, not hours worked: waiting on feedback or a weekend counts too.
+        Nothing here is typed in by people.
+      </p>
+
+      <section aria-labelledby="by-page" className="mt-6">
+        <h2 id="by-page" className="mb-2 text-base font-bold">
+          By page
+        </h2>
+        <div className="overflow-x-auto rounded-2xl border bg-surface">
+          <table className="w-full text-[13px]">
+            <thead className="bg-surface-muted">
+              <tr>
+                <th scope="col" className={th}>
+                  Page
+                </th>
+                {TIMED_STAGES.map((s) => (
+                  <th key={s} scope="col" className={th}>
+                    {STAGE_LABEL[s]}
+                  </th>
+                ))}
+                <th scope="col" className={th}>
+                  Rework
+                </th>
+                <th scope="col" className={th}>
+                  Total
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {pages.length === 0 && (
+                <tr>
+                  <td colSpan={TIMED_STAGES.length + 3} className={`${td} text-ink-muted`}>
+                    No pages yet.
+                  </td>
+                </tr>
+              )}
+              {pages.map((p) => (
+                <tr key={p.id}>
+                  <th scope="row" className={`${td} text-left font-semibold`}>
+                    <Link href={`/projects/${projectId}?page=${p.id}`} className="hover:underline">
+                      <span className="text-ink-muted">{p.key}</span> {p.name}
+                    </Link>
+                  </th>
+                  {TIMED_STAGES.map((s) => {
+                    const t = p.totals[s];
+                    const current = p.stage === s;
+                    return (
+                      <td key={s} className={td}>
+                        {t.visits === 0 ? (
+                          <span className="text-ink-muted">—</span>
+                        ) : (
+                          <>
+                            {formatDuration(t.ms)}
+                            {current && <span className="text-ink-muted"> so far</span>}
+                          </>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className={td}>
+                    {p.reworkRounds > 0 ? (
+                      <StatusChip tone="attention" label={`${p.reworkRounds}×`} />
+                    ) : (
+                      <span className="text-ink-muted">None</span>
+                    )}
+                  </td>
+                  <td className={td}>
+                    {formatDuration(p.elapsedMs)}
+                    {p.finishedAt ? (
+                      <span className="text-ink-muted"> · done</span>
+                    ) : (
+                      <span className="text-ink-muted"> so far</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="by-person" className="mt-8">
+        <h2 id="by-person" className="mb-1 text-base font-bold">
+          By person
+        </h2>
+        <p className="mb-2 text-sm text-ink-muted">
+          Each stretch is credited to whoever was assigned when it ended. Averages only count pages
+          that have moved on from the stage.
+        </p>
+        <div className="overflow-x-auto rounded-2xl border bg-surface">
+          <table className="w-full text-[13px]">
+            <thead className="bg-surface-muted">
+              <tr>
+                <th scope="col" className={th}>
+                  Person
+                </th>
+                <th scope="col" className={th}>
+                  Stage
+                </th>
+                <th scope="col" className={th}>
+                  Pages finished
+                </th>
+                <th scope="col" className={th}>
+                  Avg per page
+                </th>
+                <th scope="col" className={th}>
+                  In progress
+                </th>
+                <th scope="col" className={th}>
+                  Rework stretches
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {people.length === 0 && (
+                <tr>
+                  <td colSpan={6} className={`${td} text-ink-muted`}>
+                    No one has been assigned to a stage yet.
+                  </td>
+                </tr>
+              )}
+              {people.map((r) => (
+                <tr key={`${r.personId}:${r.stage}`}>
+                  <th scope="row" className={`${td} text-left font-semibold`}>
+                    {r.name}
+                  </th>
+                  <td className={td}>{STAGE_LABEL[r.stage]}</td>
+                  <td className={td}>{r.pagesFinished}</td>
+                  <td className={td}>{formatDuration(r.avgMsPerPage)}</td>
+                  <td className={td}>{r.pagesInProgress}</td>
+                  <td className={td}>{r.reworkStretches}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="by-task" className="mt-8">
+        <h2 id="by-task" className="mb-1 text-base font-bold">
+          Development tasks
+        </h2>
+        <p className="mb-2 text-sm text-ink-muted">
+          From the Start button to ticking the task done.
+          {doneWithoutStart > 0 &&
+            ` ${doneWithoutStart} finished ${doneWithoutStart === 1 ? "task was" : "tasks were"} ticked without pressing Start, so ${doneWithoutStart === 1 ? "its" : "their"} time is unknown and left out.`}
+        </p>
+        <div className="overflow-x-auto rounded-2xl border bg-surface">
+          <table className="w-full text-[13px]">
+            <thead className="bg-surface-muted">
+              <tr>
+                <th scope="col" className={th}>
+                  Person
+                </th>
+                <th scope="col" className={th}>
+                  Tasks timed
+                </th>
+                <th scope="col" className={th}>
+                  Avg per task
+                </th>
+                <th scope="col" className={th}>
+                  Running now
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {taskPeople.length === 0 && (
+                <tr>
+                  <td colSpan={4} className={`${td} text-ink-muted`}>
+                    No tasks have been started yet.
+                  </td>
+                </tr>
+              )}
+              {taskPeople.map((r) => (
+                <tr key={r.personId}>
+                  <th scope="row" className={`${td} text-left font-semibold`}>
+                    {r.name}
+                  </th>
+                  <td className={td}>{r.tasksTimed}</td>
+                  <td className={td}>{formatDuration(r.avgTaskMs)}</td>
+                  <td className={td}>{r.tasksRunning}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  );
+}

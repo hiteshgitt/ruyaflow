@@ -1,0 +1,120 @@
+import "server-only";
+import { type Column, and, asc, eq, inArray } from "drizzle-orm";
+import type { GateEvidence } from "@/lib/gates";
+import type { CheckInput, WorkItemInput } from "@/lib/readiness";
+import type { Db, Tx } from "@/server/db";
+import {
+  approval,
+  artifact,
+  artifactVersion,
+  blocker,
+  checklistItem,
+  defect,
+  gateException,
+  page,
+  project,
+  workItem,
+} from "@/server/db/schema";
+import type { Stage, WorkItemType } from "@/server/db/schema/enums";
+
+export type PageEvidence = GateEvidence & {
+  workItems: (WorkItemInput & {
+    id: string;
+    type: WorkItemType;
+    title: string;
+    startedAt: Date | null;
+    startedById: string | null;
+    completedAt: Date | null;
+  })[];
+  handoffChecks: CheckInput[];
+  exceptions: { gate: Stage; scope: string[]; status: string; expiresAt: Date | null }[];
+};
+
+/** Loads everything gates and readiness need for a set of pages, in one round of queries. */
+export async function loadEvidence(
+  q: Db | Tx,
+  organizationId: string,
+  pageIds: string[],
+): Promise<Map<string, PageEvidence>> {
+  const out = new Map<string, PageEvidence>();
+  if (pageIds.length === 0) return out;
+  const org = (col: Column) => eq(col, organizationId);
+
+  const [pages, items, checks, defects, approvals, artifacts, blockers, exceptions] =
+    await Promise.all([
+      q
+        .select({ id: page.id, seoOwner: project.seoOwner })
+        .from(page)
+        .innerJoin(project, and(eq(project.id, page.projectId), org(project.organizationId)))
+        .where(and(org(page.organizationId), inArray(page.id, pageIds))),
+      q
+        .select()
+        .from(workItem)
+        .where(and(org(workItem.organizationId), inArray(workItem.pageId, pageIds)))
+        .orderBy(asc(workItem.createdAt)),
+      q
+        .select()
+        .from(checklistItem)
+        .where(and(org(checklistItem.organizationId), inArray(checklistItem.pageId, pageIds))),
+      q
+        .select()
+        .from(defect)
+        .where(and(org(defect.organizationId), inArray(defect.pageId, pageIds))),
+      q
+        .select()
+        .from(approval)
+        .where(and(org(approval.organizationId), inArray(approval.pageId, pageIds))),
+      q
+        .select({
+          pageId: artifact.pageId,
+          kind: artifact.kind,
+          versionId: artifact.currentVersionId,
+          url: artifactVersion.url,
+        })
+        .from(artifact)
+        .leftJoin(
+          artifactVersion,
+          and(
+            eq(artifactVersion.id, artifact.currentVersionId),
+            eq(artifactVersion.organizationId, organizationId),
+          ),
+        )
+        .where(and(org(artifact.organizationId), inArray(artifact.pageId, pageIds))),
+      q
+        .select()
+        .from(blocker)
+        .where(and(org(blocker.organizationId), inArray(blocker.pageId, pageIds))),
+      q
+        .select()
+        .from(gateException)
+        .where(and(org(gateException.organizationId), inArray(gateException.pageId, pageIds))),
+    ]);
+
+  for (const p of pages) {
+    const mine = <T extends { pageId: string }>(rows: T[]) => rows.filter((r) => r.pageId === p.id);
+    const pageChecks = mine(checks);
+    const pageArtifacts = mine(artifacts);
+    const pageApprovals = mine(approvals);
+    const current = (kind: string) => pageArtifacts.find((a) => a.kind === kind);
+    const byScope = (scope: string) => pageApprovals.filter((a) => a.scope === scope);
+    out.set(p.id, {
+      designVersionId: current("design")?.versionId ?? null,
+      designUrl: current("design")?.url ?? null,
+      buildVersionId: current("build")?.versionId ?? null,
+      buildUrl: current("build")?.url ?? null,
+      designApprovals: byScope("design"),
+      qaApprovals: byScope("qa"),
+      internalApprovals: byScope("internal"),
+      seoApprovals: byScope("seo"),
+      seoOwner: p.seoOwner,
+      seoChecks: pageChecks.filter((c) => c.kind === "seo"),
+      handoffChecks: pageChecks.filter((c) => c.kind === "handoff"),
+      qaChecks: pageChecks.filter((c) => c.kind === "qa"),
+      defects: mine(defects),
+      blockers: mine(blockers),
+      workItems: mine(items),
+      exceptions: mine(exceptions),
+    });
+  }
+  return out;
+}

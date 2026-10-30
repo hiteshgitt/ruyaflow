@@ -1,0 +1,40 @@
+/*
+ * Desktop proportional scaling — marketing routes only (layout wrapper carries data-site="marketing").
+ *
+ * 1920px is the reference design. From 1200px up the page is an exact scaled copy of it: the root
+ * font-size is 16/1920 of the viewport, and every Tailwind size (type, line-height, margin, padding,
+ * gap, radius, the clamp tokens px-gutter / text-hero…) is rem, so they all scale together
+ * (1280px = 1280/1920 of the 1920 layout; 2560px = 2560/1920).
+ * 1024–1199 holds the 1200 scale (root 10px) so the desktop composition stays identical, just narrower.
+ * Below 1024 (tablet / mobile) the root is the normal 16px and the stacked layout takes over.
+ * px hairlines (borders, rings) stay crisp; unitless line-heights / aspect ratios scale with their font.
+ *
+ * Rules: rem only in marketing markup. A px-based value needs an override here written as
+ * calc(<1920 px value> / 1920 * 100vw) in the ≥1200 block and its 1200 value in the 1024–1199 block.
+ * Validate at 1023, 1024, 1199, 1200, 1280, 1440, 1920, 2560, 3840.
+ */
+
+@media screen and (min-width: 64rem) and (max-width: 74.9988rem) {
+  /* ---------------------------------------------------------------- Global (root scale, held at 1200) */
+  html:has([data-site="marketing"]) {
+    font-size: 10px;
+  }
+
+  /* ---------------------------------------------------------------- Home / Stat tiles */
+  [data-site="marketing"] .scalloped {
+    --scallop: 8.75px;
+  }
+}
+
+@media screen and (min-width: 75rem) {
+  /* ---------------------------------------------------------------- Global (root scale) */
+  html:has([data-site="marketing"]) {
+    font-size: calc(16 / 1920 * 100vw);
+  }
+
+  /* ---------------------------------------------------------------- Home / Stat tiles */
+  /* The scalloped edge is px-based; scale it with the layout so the wave keeps its proportion. */
+  [data-site="marketing"] .scalloped {
+    --scallop: calc(14 / 1920 * 100vw);
+  }
+}
