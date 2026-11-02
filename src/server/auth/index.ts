@@ -14,9 +14,9 @@ export const auth = betterAuth({
   database: drizzleAdapter(db, { provider: "pg", schema }),
   advanced: {
     database: { generateId: () => crypto.randomUUID() },
-    // Production sits behind Cloudflare and the origin only accepts Cloudflare IPs, which
-    // overwrite this header, so it carries the real client IP for rate limiting.
-    ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+    // Apache resolves the client IP from Cloudflare (mod_remoteip) and always overwrites
+    // X-Real-IP with it, so the header is trustworthy for rate limiting.
+    ipAddress: { ipAddressHeaders: ["x-real-ip"] },
   },
   emailAndPassword: { enabled: true, minPasswordLength: 12 },
   emailVerification: {

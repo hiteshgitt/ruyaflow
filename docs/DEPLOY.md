@@ -85,5 +85,8 @@ pnpm build && pm2 reload ruyaflow
 
 - Nightly `pg_dump` + a tested restore; uptime/error monitoring.
 - pg-boss worker process for emails and expiries.
-- Content-Security-Policy and auth rate limits (Cloudflare sees client IPs; configure
-  Better Auth's IP header to `cf-connecting-ip`).
+- Content-Security-Policy.
+
+Auth rate limiting keys on the client IP: Apache's mod_remoteip resolves it from
+Cloudflare's `CF-Connecting-IP` (and strips that header), and the vhost passes it on as
+`X-Real-IP`, which Better Auth reads. Keep that `RequestHeader set X-Real-IP` line.
