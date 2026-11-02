@@ -81,9 +81,31 @@ set -a && . ./.env.production.local && set +a && pnpm db:migrate
 pnpm build && pm2 reload ruyaflow
 ```
 
+## 6. Backups
+
+`deploy/ruyaflow-backup.sh` dumps the database (verified with `pg_restore --list`) and tars
+the uploads into `~/backups`, keeping 14 days. Install it once:
+
+```bash
+mkdir -p ~/bin ~/backups && chmod 700 ~/backups
+cp deploy/ruyaflow-backup.sh ~/bin/ && chmod 700 ~/bin/ruyaflow-backup.sh
+# 21:00 UTC = 02:30 IST
+echo '0 21 * * * $HOME/bin/ruyaflow-backup.sh >> $HOME/backups/backup.log 2>&1' | crontab -
+```
+
+Restore (test into a scratch database first, then swap in for real):
+
+```bash
+sudo -u postgres createdb ruyaflow_restore_test
+sudo -u postgres pg_restore --no-owner -d ruyaflow_restore_test ~/backups/ruyaflow-<stamp>.dump
+```
+
+Backups sit on the same VM, so they protect against bad migrations and mistakes, not
+against losing the VM. Copy them off-site (e.g. Oracle Object Storage) before a real pilot.
+
 ## Still to do before a real pilot (roadmap Phase 3)
 
-- Nightly `pg_dump` + a tested restore; uptime/error monitoring.
+- Off-site copy of backups; uptime/error monitoring.
 - pg-boss worker process for emails and expiries.
 - Content-Security-Policy.
 
