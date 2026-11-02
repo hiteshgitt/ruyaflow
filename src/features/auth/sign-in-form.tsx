@@ -29,7 +29,12 @@ type Values = z.infer<typeof schema>;
 
 type Props = {
   /** Invitation flow: email is fixed to the invited address and success hands off to the caller. */
-  invite?: { email: string; hasAccount: boolean; onAuthenticated: () => Promise<void> };
+  invite?: {
+    email: string;
+    hasAccount: boolean;
+    callbackURL: string;
+    onAuthenticated: () => Promise<void>;
+  };
 };
 
 export function SignInForm({ invite }: Props) {
@@ -56,6 +61,8 @@ export function SignInForm({ invite }: Props) {
             email: values.email,
             password: values.password,
             name: values.name,
+            // Where the email-verification link lands.
+            callbackURL: invite?.callbackURL ?? "/projects",
           });
     if (res.error) {
       setError(res.error.message ?? "Something went wrong. Try again.");

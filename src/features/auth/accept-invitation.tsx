@@ -21,15 +21,19 @@ type Invitation = {
 export function AcceptInvitation({
   invitation,
   signedInAs,
+  emailVerified,
   hasAccount,
 }: {
   invitation: Invitation;
   signedInAs: string | null;
+  emailVerified: boolean;
   hasAccount: boolean;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const callbackURL = `/accept-invitation/${invitation.id}`;
   const mismatch =
     signedInAs !== null && signedInAs.toLowerCase() !== invitation.email.toLowerCase();
 
@@ -39,12 +43,32 @@ export function AcceptInvitation({
     const res = await authClient.organization.acceptInvitation({ invitationId: invitation.id });
     if (res.error) {
       setBusy(false);
+      if (
+        res.error.code === "EMAIL_VERIFICATION_REQUIRED_BEFORE_ACCEPTING_OR_REJECTING_INVITATION"
+      ) {
+        // Fresh sign-ups land here; re-render as signed in so the verify step shows.
+        router.refresh();
+        return;
+      }
       setError(res.error.message ?? "Couldn’t accept the invitation. Try again.");
       return;
     }
     await authClient.organization.setActive({ organizationId: invitation.organizationId });
     router.replace("/projects");
     router.refresh();
+  }
+
+  async function resend() {
+    if (!signedInAs) return;
+    setError(null);
+    setBusy(true);
+    const res = await authClient.sendVerificationEmail({ email: signedInAs, callbackURL });
+    setBusy(false);
+    if (res.error) {
+      setError(res.error.message ?? "Couldn’t send the email. Try again.");
+      return;
+    }
+    setSent(true);
   }
 
   const intro = (
@@ -64,7 +88,9 @@ export function AcceptInvitation({
     return (
       <>
         {intro}
-        <SignInForm invite={{ email: invitation.email, hasAccount, onAuthenticated: accept }} />
+        <SignInForm
+          invite={{ email: invitation.email, hasAccount, callbackURL, onAuthenticated: accept }}
+        />
         {error && (
           <div className="mt-4">
             <FormAlert>{error}</FormAlert>
@@ -92,6 +118,32 @@ export function AcceptInvitation({
           }}
         >
           Sign out and switch account
+        </Button>
+      </>
+    );
+  }
+
+  if (!emailVerified) {
+    return (
+      <>
+        {intro}
+        <h1 className="text-2xl font-extrabold tracking-tight">Confirm your email</h1>
+        <p className="mt-2 text-ink-muted">
+          Before you can join, confirm that <strong className="text-ink">{signedInAs}</strong> is
+          yours. Open the link we email you and you&rsquo;ll come straight back here.
+        </p>
+        {sent && (
+          <p role="status" className="mt-4 text-sm font-semibold">
+            Sent. Check your inbox (and spam folder).
+          </p>
+        )}
+        {error && (
+          <div className="mt-4">
+            <FormAlert>{error}</FormAlert>
+          </div>
+        )}
+        <Button size="lg" className="mt-6 w-full" onClick={resend} disabled={busy}>
+          {busy ? "Sending…" : sent ? "Send it again" : "Send verification email"}
         </Button>
       </>
     );

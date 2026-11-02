@@ -14,11 +14,26 @@ export const auth = betterAuth({
   database: drizzleAdapter(db, { provider: "pg", schema }),
   advanced: { database: { generateId: () => crypto.randomUUID() } },
   emailAndPassword: { enabled: true, minPasswordLength: 12 },
+  emailVerification: {
+    sendOnSignUp: true,
+    autoSignInAfterVerification: true,
+    async sendVerificationEmail({ user, url }) {
+      await sendMail(
+        user.email,
+        "Confirm your email for RuyaFlow",
+        `<p>Hi ${escapeHtml(user.name)},</p><p><a href="${escapeHtml(url)}">Confirm your email address</a></p><p>If you didn't create a RuyaFlow account, ignore this email.</p>`,
+        `Confirm your email address for RuyaFlow: ${url}`,
+      );
+    },
+  },
   plugins: [
     organization({
       ac,
       roles,
       creatorRole: "org_admin",
+      // Invitation IDs are visible to every member on the Team page, so accepting one must
+      // prove the invitee owns the inbox; otherwise anyone could sign up with that email.
+      requireEmailVerificationOnInvitation: true,
       async sendInvitationEmail({ id, email, organization, inviter }) {
         const url = `${process.env.BETTER_AUTH_URL}/accept-invitation/${id}`;
         await sendMail(

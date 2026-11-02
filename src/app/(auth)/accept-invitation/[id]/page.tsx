@@ -60,6 +60,7 @@ async function Invitation({ params }: { params: Promise<{ id: string }> }) {
         organizationId: invite.organizationId,
       }}
       signedInAs={session?.user.email ?? null}
+      emailVerified={session?.user.emailVerified ?? false}
       hasAccount={!!existing}
     />
   );
