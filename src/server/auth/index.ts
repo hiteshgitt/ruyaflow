@@ -12,7 +12,12 @@ import { ac, roles } from "./access";
 
 export const auth = betterAuth({
   database: drizzleAdapter(db, { provider: "pg", schema }),
-  advanced: { database: { generateId: () => crypto.randomUUID() } },
+  advanced: {
+    database: { generateId: () => crypto.randomUUID() },
+    // Production sits behind Cloudflare and the origin only accepts Cloudflare IPs, which
+    // overwrite this header, so it carries the real client IP for rate limiting.
+    ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+  },
   emailAndPassword: { enabled: true, minPasswordLength: 12 },
   emailVerification: {
     sendOnSignUp: true,
