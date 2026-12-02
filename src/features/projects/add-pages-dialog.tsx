@@ -15,10 +15,19 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { DELIVERY_UNIT } from "@/lib/display";
 import { type DuplicatePage, parseSitemap } from "@/lib/sitemap";
+import type { ProjectCategory } from "@/server/db/schema/enums";
 import { addPages } from "./actions";
 
-export function AddPagesDialog({ projectId }: { projectId: string }) {
+export function AddPagesDialog({
+  projectId,
+  category = "website",
+}: {
+  projectId: string;
+  category?: ProjectCategory;
+}) {
+  const copy = DELIVERY_UNIT[category];
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
@@ -28,7 +37,7 @@ export function AddPagesDialog({ projectId }: { projectId: string }) {
   const pages = parseSitemap(text);
 
   function save(list: typeof pages, allowDuplicates = false) {
-    if (list.length === 0) return setError("Add at least one page");
+    if (list.length === 0) return setError(`Add at least one ${copy.singular}`);
     setError(null);
     start(async () => {
       const res = await addPages({ projectId, pages: list, allowDuplicates });
@@ -59,7 +68,7 @@ export function AddPagesDialog({ projectId }: { projectId: string }) {
     });
     if (rest.length === 0) {
       setDuplicates([]);
-      return setError("Every page in the list already exists, so nothing was added");
+      return setError(`Every ${copy.singular} in the list already exists, so nothing was added`);
     }
     save(rest, true);
   }
@@ -68,18 +77,17 @@ export function AddPagesDialog({ projectId }: { projectId: string }) {
     <Dialog open={open} onOpenChange={setOpen}>
       <Button onClick={() => setOpen(true)}>
         <Plus aria-hidden />
-        Add pages
+        {copy.add}
       </Button>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Add pages</DialogTitle>
-          <DialogDescription>
-            One page per line, or paste a sitemap. Optional path and section after a bar:{" "}
-            <code>About us | /about | Company</code>
-          </DialogDescription>
+          <DialogTitle>{copy.add}</DialogTitle>
+          <DialogDescription>{copy.listHint}</DialogDescription>
         </DialogHeader>
         <form id="add-pages" onSubmit={submit} className="flex flex-col gap-1.5">
-          <Label htmlFor="pages-text">Pages</Label>
+          <Label htmlFor="pages-text" className="capitalize">
+            {copy.plural}
+          </Label>
           <textarea
             id="pages-text"
             rows={8}
@@ -88,15 +96,21 @@ export function AddPagesDialog({ projectId }: { projectId: string }) {
               setText(e.target.value);
               setDuplicates([]);
             }}
-            placeholder={"Home | /\nPricing | /pricing\nContact | /contact"}
+            placeholder={copy.placeholder}
             className="rounded-lg border border-border bg-surface px-3 py-2 font-mono text-sm focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none"
           />
           <p className="text-sm text-ink-muted tabular-nums" aria-live="polite">
-            {pages.length} {pages.length === 1 ? "page" : "pages"} · each starts in Intake with a
-            new page ID
+            {pages.length} {pages.length === 1 ? copy.singular : copy.plural} · each gets a new ID
+            and starts in Design
           </p>
           {error && <FormAlert>{error}</FormAlert>}
-          {duplicates.length > 0 && <DuplicateWarning duplicates={duplicates} />}
+          {duplicates.length > 0 && (
+            <DuplicateWarning
+              duplicates={duplicates}
+              singular={copy.singular}
+              plural={copy.plural}
+            />
+          )}
         </form>
         <DialogFooter>
           <DialogClose asChild>
@@ -113,7 +127,7 @@ export function AddPagesDialog({ projectId }: { projectId: string }) {
             </>
           ) : (
             <Button type="submit" form="add-pages" disabled={pending || pages.length === 0}>
-              Add {pages.length || ""} {pages.length === 1 ? "page" : "pages"}
+              Add {pages.length || ""} {pages.length === 1 ? copy.singular : copy.plural}
             </Button>
           )}
         </DialogFooter>
@@ -122,7 +136,15 @@ export function AddPagesDialog({ projectId }: { projectId: string }) {
   );
 }
 
-function DuplicateWarning({ duplicates }: { duplicates: DuplicatePage[] }) {
+function DuplicateWarning({
+  duplicates,
+  singular,
+  plural,
+}: {
+  duplicates: DuplicatePage[];
+  singular: string;
+  plural: string;
+}) {
   return (
     <div
       role="alert"
@@ -131,8 +153,8 @@ function DuplicateWarning({ duplicates }: { duplicates: DuplicatePage[] }) {
       <p className="flex items-center gap-1.5 font-semibold">
         <CircleAlert aria-hidden className="size-4 shrink-0" />
         {duplicates.length === 1
-          ? "1 page looks like a duplicate"
-          : `${duplicates.length} pages look like duplicates`}
+          ? `1 ${singular} looks like a duplicate`
+          : `${duplicates.length} ${plural} look like duplicates`}
         . Nothing has been added yet.
       </p>
       <ul className="mt-1.5 flex max-h-40 flex-col gap-0.5 overflow-y-auto pl-5.5">

@@ -28,6 +28,75 @@ export const PROJECT_CATEGORY_LABEL: Record<ProjectCategory, string> = {
 };
 export const PROJECT_CATEGORY_OPTIONS = Object.keys(PROJECT_CATEGORY_LABEL) as ProjectCategory[];
 
+/**
+ * How we talk about delivery rows in each category. Same page entity underneath —
+ * only the words change (Website pages vs LPs vs daily changes).
+ */
+export type DeliveryUnitCopy = {
+  singular: string;
+  plural: string;
+  /** Primary CTA, e.g. "Add landing page". */
+  add: string;
+  /** Table / register column header. */
+  column: string;
+  /** Dialog body hint under the title. */
+  listHint: string;
+  placeholder: string;
+  emptyProject: string;
+  emptyFiltered: string;
+  searchAria: string;
+  registerAria: string;
+  registerHelp: string;
+};
+
+export const DELIVERY_UNIT: Record<ProjectCategory, DeliveryUnitCopy> = {
+  website: {
+    singular: "page",
+    plural: "pages",
+    add: "Add pages",
+    column: "Page",
+    listHint:
+      "One page per line, or paste a sitemap. Optional path and section after a bar: About us | /about | Company",
+    placeholder: "Home | /\nPricing | /pricing\nContact | /contact",
+    emptyProject: "No pages in this project yet.",
+    emptyFiltered: "No pages match these filters.",
+    searchAria: "Search pages",
+    registerAria: "Page register",
+    registerHelp:
+      "Pages with stage, owner, design and staging links, bugs and each sign-off. Use arrow keys to move between pages and Enter to open details.",
+  },
+  landing_page: {
+    singular: "landing page",
+    plural: "landing pages",
+    add: "Add landing page",
+    column: "Landing page",
+    listHint:
+      "One landing page per line — e.g. Brand LP, MBA LP. Optional path after a bar: Brand LP | /brand",
+    placeholder: "Brand LP | /brand\nMBA LP | /mba\nAdmissions LP | /admissions",
+    emptyProject: "No landing pages in this project yet.",
+    emptyFiltered: "No landing pages match these filters.",
+    searchAria: "Search landing pages",
+    registerAria: "Landing page register",
+    registerHelp:
+      "Landing pages with stage, owner, design and staging links, bugs and each sign-off. Use arrow keys to move between rows and Enter to open details.",
+  },
+  daily_changes: {
+    singular: "change",
+    plural: "changes",
+    add: "Add change",
+    column: "Change",
+    listHint:
+      "One daily change per line — what needs updating. Optional path after a bar: Homepage banner | /",
+    placeholder: "Homepage banner update | /\nPricing copy tweak | /pricing\nFooter phone number",
+    emptyProject: "No changes in this project yet.",
+    emptyFiltered: "No changes match these filters.",
+    searchAria: "Search changes",
+    registerAria: "Daily changes register",
+    registerHelp:
+      "Daily changes with stage, owner, design and staging links, bugs and each sign-off. Use arrow keys to move between rows and Enter to open details.",
+  },
+};
+
 export function stageChip(stage: Stage): Chip {
   if (stage === "done") return { tone: "positive", label: STAGE_LABEL.done };
   return { tone: "progress", label: STAGE_LABEL[stage] };

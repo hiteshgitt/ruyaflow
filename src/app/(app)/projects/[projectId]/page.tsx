@@ -10,7 +10,7 @@ import { ProjectCategorySelect } from "@/features/projects/project-category-sele
 import { PagePanel } from "@/features/register/page-panel";
 import { RegisterTable } from "@/features/register/register-table";
 import { YourWork } from "@/features/register/your-work";
-import { PROJECT_CATEGORY_LABEL } from "@/lib/display";
+import { DELIVERY_UNIT, PROJECT_CATEGORY_LABEL } from "@/lib/display";
 import { can, isInternal } from "@/server/auth/permissions";
 import { getCtx } from "@/server/auth/session";
 import { projectCtx } from "@/server/services/access";
@@ -45,11 +45,18 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
     projectCtx(ctx, projectId),
   ]);
   const internal = isInternal(scoped);
+  const unit = DELIVERY_UNIT[project.category];
   // Only developers and QA get a bug list in "Your work"; skip the query for everyone else.
   const bugs =
     internal && (scoped.role === "developer" || scoped.role === "qa")
       ? (await listDefects(ctx, projectId)).rows
       : [];
+  const kickoffHint =
+    project.category === "landing_page"
+      ? "approval of the LP list before anyone is assigned."
+      : project.category === "daily_changes"
+        ? "approval of the change list before anyone is assigned."
+        : "approval of the plan & sitemap before anyone is assigned to pages.";
   return (
     <>
       <header className="mt-2 mb-4 flex flex-wrap items-end justify-between gap-3">
@@ -58,7 +65,7 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-muted">
             <span>
               {project.clientName ?? "No client set"} · {rows.length}{" "}
-              {rows.length === 1 ? "page" : "pages"}
+              {rows.length === 1 ? unit.singular : unit.plural}
             </span>
             {can(scoped, "project:manage") ? (
               <ProjectCategorySelect projectId={projectId} category={project.category} />
@@ -92,7 +99,9 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
               </Link>
             </Button>
           )}
-          {can(scoped, "page:add") && <AddPagesDialog projectId={projectId} />}
+          {can(scoped, "page:add") && (
+            <AddPagesDialog projectId={projectId} category={project.category} />
+          )}
         </div>
       </header>
       {internal && !project.baselineApprovedAt && (
@@ -102,8 +111,8 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
         >
           <CircleAlert aria-hidden className="size-4 shrink-0 text-status-attention" />
           <p className="min-w-0 flex-1">
-            <span className="font-semibold">Kickoff pending.</span> The BA records the client&apos;s
-            approval of the plan &amp; sitemap before anyone is assigned to pages.
+            <span className="font-semibold">Kickoff pending.</span> The BA records the client&apos;s{" "}
+            {kickoffHint}
           </p>
           <Link
             href={`/projects/${projectId}/members`}
@@ -114,7 +123,7 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
         </div>
       )}
       {internal && <YourWork ctx={scoped} projectId={projectId} rows={rows} bugs={bugs} />}
-      <RegisterTable rows={rows} internal={internal} />
+      <RegisterTable rows={rows} internal={internal} category={project.category} />
       <PagePanel />
     </>
   );

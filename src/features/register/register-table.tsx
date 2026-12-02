@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import {
+  DELIVERY_UNIT,
   STAGE_LABEL,
   STAGE_OPTIONS,
   approvalChip,
@@ -43,6 +44,7 @@ import {
   stageChip,
 } from "@/lib/display";
 import { cn } from "@/lib/utils";
+import type { ProjectCategory } from "@/server/db/schema/enums";
 import type { RegisterRow } from "@/server/services/pages";
 import { SourceTip } from "./cells";
 import { registerParams, selectedPageParam } from "./search-params";
@@ -55,11 +57,11 @@ const features = tableFeatures({
 
 const helper = createColumnHelper<typeof features, RegisterRow>();
 
-function columnsFor(internal: boolean) {
+function columnsFor(internal: boolean, columnHeader: string) {
   return helper.columns([
     helper.accessor((r) => r.key, {
       id: "page",
-      header: "Page",
+      header: columnHeader,
       sortFn: "alphanumeric",
       cell: ({ row }) => <PageCell row={row.original} />,
     }),
@@ -207,8 +209,17 @@ function isBlocked(r: RegisterRow) {
   return r.measures.openBlockers > 0 || r.measures.qa.state === "blocking_defects";
 }
 
-export function RegisterTable({ rows, internal }: { rows: RegisterRow[]; internal: boolean }) {
-  const columns = useMemo(() => columnsFor(internal), [internal]);
+export function RegisterTable({
+  rows,
+  internal,
+  category = "website",
+}: {
+  rows: RegisterRow[];
+  internal: boolean;
+  category?: ProjectCategory;
+}) {
+  const copy = DELIVERY_UNIT[category];
+  const columns = useMemo(() => columnsFor(internal, copy.column), [internal, copy.column]);
   const [{ q, stage, blocked, sort }, setParams] = useQueryStates(registerParams);
   const [selected] = useQueryState("page", selectedPageParam);
 
@@ -253,10 +264,10 @@ export function RegisterTable({ rows, internal }: { rows: RegisterRow[]; interna
   const filtered = q !== "" || stage.length > 0 || blocked;
 
   return (
-    <section aria-label="Page register" className="flex flex-col gap-3">
+    <section aria-label={copy.registerAria} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <label className="relative">
-          <span className="sr-only">Search pages</span>
+          <span className="sr-only">{copy.searchAria}</span>
           <Search
             aria-hidden
             className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-muted"
@@ -320,16 +331,13 @@ export function RegisterTable({ rows, internal }: { rows: RegisterRow[]; interna
           </Button>
         )}
         <p className="ml-auto text-sm text-ink-muted tabular-nums" aria-live="polite">
-          {data.length} of {rows.length} pages
+          {data.length} of {rows.length} {copy.plural}
         </p>
       </div>
 
       <div className="max-h-[calc(100vh-14rem)] overflow-auto rounded-2xl border border-border bg-surface">
         <table className="w-full border-separate border-spacing-0 text-[13px]">
-          <caption className="sr-only">
-            Pages with stage, owner, design and staging links, bugs and each sign-off. Use arrow
-            keys to move between pages and Enter to open details.
-          </caption>
+          <caption className="sr-only">{copy.registerHelp}</caption>
           <thead>
             {table.getHeaderGroups().map((group) => (
               <tr key={group.id}>
@@ -410,7 +418,7 @@ export function RegisterTable({ rows, internal }: { rows: RegisterRow[]; interna
         </table>
         {data.length === 0 && (
           <p className="px-4 py-10 text-center text-sm text-ink-muted">
-            {rows.length === 0 ? "No pages in this project yet." : "No pages match these filters."}
+            {rows.length === 0 ? copy.emptyProject : copy.emptyFiltered}
           </p>
         )}
       </div>

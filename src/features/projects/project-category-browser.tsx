@@ -4,7 +4,7 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { StatusChip } from "@/components/status-chip";
-import { PROJECT_CATEGORY_LABEL, STAGE_LABEL } from "@/lib/display";
+import { DELIVERY_UNIT, PROJECT_CATEGORY_LABEL, STAGE_LABEL } from "@/lib/display";
 import { cn } from "@/lib/utils";
 import {
   PROJECT_CATEGORIES,
@@ -123,7 +123,7 @@ function ProjectCard({ project: p }: { project: ProjectSummary }) {
 
       {p.pageCount === 0 ? (
         <p className="rounded-xl border border-dashed px-3 py-2.5 text-sm text-ink-muted">
-          No pages yet — the BA adds the sitemap first.
+          {DELIVERY_UNIT[p.category].emptyProject}
         </p>
       ) : (
         <div>
@@ -154,7 +154,9 @@ function ProjectCard({ project: p }: { project: ProjectSummary }) {
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t pt-4">
         <span className="text-sm font-semibold tabular-nums">
           {p.stages.done}/{p.pageCount}{" "}
-          <span className="font-medium text-ink-muted">pages done</span>
+          <span className="font-medium text-ink-muted">
+            {DELIVERY_UNIT[p.category].plural} done
+          </span>
         </span>
         {p.openBugs && (
           <span className="ml-auto">

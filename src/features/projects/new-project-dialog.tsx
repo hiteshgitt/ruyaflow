@@ -79,7 +79,8 @@ export function NewProjectDialog() {
         <DialogHeader>
           <DialogTitle>New project</DialogTitle>
           <DialogDescription>
-            Pick whether this is a website, landing page, or daily changes work — then add pages.
+            Pick website, landing page, or daily changes — then add the matching rows (pages, LPs,
+            or changes).
           </DialogDescription>
         </DialogHeader>
         <form
