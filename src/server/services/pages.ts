@@ -205,7 +205,12 @@ export async function getProject(ctx: Ctx, projectId: string) {
 
 export async function listProjects(ctx: Ctx) {
   const rows = await db
-    .select({ id: project.id, name: project.name, clientName: project.clientName })
+    .select({
+      id: project.id,
+      name: project.name,
+      clientName: project.clientName,
+      category: project.category,
+    })
     .from(project)
     .where(eq(project.organizationId, ctx.organizationId))
     .orderBy(desc(project.updatedAt));

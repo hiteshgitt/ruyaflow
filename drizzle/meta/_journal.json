@@ -78,6 +78,13 @@
       "when": 1796192964384,
       "tag": "0010_active_task_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796200000000,
+      "tag": "0011_project_category",
+      "breakpoints": true
     }
   ]
 }

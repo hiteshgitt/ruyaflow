@@ -32,19 +32,23 @@ export function RunningTaskChip() {
 
   const refresh = useCallback(() => {
     start(async () => {
-      const r = await loadMyRunningTask();
-      if (!r.ok) return;
-      if (!r.data) {
-        setTask(null);
-        setDisplayMs(0);
-        return;
+      try {
+        const r = await loadMyRunningTask();
+        if (!r.ok) return;
+        if (!r.data) {
+          setTask(null);
+          setDisplayMs(0);
+          return;
+        }
+        const next = {
+          ...r.data,
+          runningSince: new Date(r.data.runningSince),
+        };
+        setTask(next);
+        setDisplayMs(next.activeMs);
+      } catch {
+        // After a deploy, an old tab can hit a missing Server Action — don't break navigation.
       }
-      const next = {
-        ...r.data,
-        runningSince: new Date(r.data.runningSince),
-      };
-      setTask(next);
-      setDisplayMs(next.activeMs);
     });
   }, []);
 

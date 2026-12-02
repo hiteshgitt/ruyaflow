@@ -26,6 +26,7 @@ import {
   designStatusEnum,
   exceptionStatusEnum,
   pagePriorityEnum,
+  projectCategoryEnum,
   projectStatusEnum,
   seoOwnerEnum,
   sessionEndReasonEnum,
@@ -44,6 +45,8 @@ export const project = pgTable(
     name: text().notNull(),
     clientName: text(),
     status: projectStatusEnum().notNull().default("active"),
+    /** Website / LP / daily changes — used to group the projects home list. */
+    category: projectCategoryEnum().notNull().default("website"),
     ownerId: userRef(),
     startDate: date(),
     targetLaunchDate: date(),
@@ -59,7 +62,7 @@ export const project = pgTable(
     seoOwner: seoOwnerEnum().notNull().default("not_in_scope"),
     ...timestamps,
   },
-  (t) => [index().on(t.organizationId)],
+  (t) => [index().on(t.organizationId), index().on(t.organizationId, t.category)],
 );
 
 export const projectMember = pgTable(

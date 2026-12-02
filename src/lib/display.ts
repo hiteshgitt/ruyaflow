@@ -6,7 +6,7 @@ import type {
   TestResult,
   VerificationCoverage,
 } from "./readiness";
-import type { Stage } from "@/server/db/schema/enums";
+import type { ProjectCategory, Stage } from "@/server/db/schema/enums";
 
 /** Presentation mapping only. Each readiness measure keeps its own chip; nothing is merged into a score. */
 export type Tone = "positive" | "progress" | "attention" | "negative" | "neutral" | "unknown";
@@ -20,6 +20,13 @@ export const STAGE_LABEL: Record<Stage, string> = {
   done: "Done",
 };
 export const STAGE_OPTIONS = Object.keys(STAGE_LABEL) as Stage[];
+
+export const PROJECT_CATEGORY_LABEL: Record<ProjectCategory, string> = {
+  website: "Website",
+  landing_page: "Landing page",
+  daily_changes: "Daily changes",
+};
+export const PROJECT_CATEGORY_OPTIONS = Object.keys(PROJECT_CATEGORY_LABEL) as ProjectCategory[];
 
 export function stageChip(stage: Stage): Chip {
   if (stage === "done") return { tone: "positive", label: STAGE_LABEL.done };

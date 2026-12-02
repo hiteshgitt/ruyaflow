@@ -4,10 +4,13 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { StatusChip } from "@/components/status-chip";
 import { AddPagesDialog } from "@/features/projects/add-pages-dialog";
+import { ProjectCategorySelect } from "@/features/projects/project-category-select";
 import { PagePanel } from "@/features/register/page-panel";
 import { RegisterTable } from "@/features/register/register-table";
 import { YourWork } from "@/features/register/your-work";
+import { PROJECT_CATEGORY_LABEL } from "@/lib/display";
 import { can, isInternal } from "@/server/auth/permissions";
 import { getCtx } from "@/server/auth/session";
 import { projectCtx } from "@/server/services/access";
@@ -52,10 +55,17 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
       <header className="mt-2 mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-extrabold tracking-tight">{project.name}</h1>
-          <p className="text-sm text-ink-muted">
-            {project.clientName ?? "No client set"} · {rows.length}{" "}
-            {rows.length === 1 ? "page" : "pages"}
-          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+            <span>
+              {project.clientName ?? "No client set"} · {rows.length}{" "}
+              {rows.length === 1 ? "page" : "pages"}
+            </span>
+            {can(scoped, "project:manage") ? (
+              <ProjectCategorySelect projectId={projectId} category={project.category} />
+            ) : (
+              <StatusChip tone="neutral" label={PROJECT_CATEGORY_LABEL[project.category]} />
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2">
           {internal && (

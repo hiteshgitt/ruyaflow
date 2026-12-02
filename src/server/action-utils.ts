@@ -18,6 +18,15 @@ export async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
   }
 }
 
+/** Like `run`, but turns unexpected failures into `{ ok: false }` so a polling UI cannot crash the tree. */
+export async function runSafe<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
+  try {
+    return await run(fn);
+  } catch {
+    return { ok: false, error: "Something went wrong. Refresh the page and try again." };
+  }
+}
+
 export function parse<S extends z.ZodType>(schema: S, input: unknown): z.infer<S> {
   const r = schema.safeParse(input);
   if (!r.success) throw new ValidationError(r.error.issues[0]?.message ?? "Invalid input");

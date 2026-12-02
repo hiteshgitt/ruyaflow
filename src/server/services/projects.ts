@@ -3,7 +3,13 @@ import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { type Ctx, ForbiddenError, assertCan, can } from "@/server/auth/permissions";
 import { db, type Tx } from "@/server/db";
 import { checklistItem, member, page, project, projectMember, user } from "@/server/db/schema";
-import { type PagePriority, ROLES, type Role } from "@/server/db/schema/enums";
+import {
+  PROJECT_CATEGORIES,
+  type PagePriority,
+  type ProjectCategory,
+  ROLES,
+  type Role,
+} from "@/server/db/schema/enums";
 import { findDuplicatePages as findDuplicates } from "@/lib/sitemap";
 import { PAGE_ROLE_SLOTS, isPageRoleSlot } from "@/lib/team";
 import { projectCtx } from "./access";
@@ -14,6 +20,7 @@ import { NotFoundError, ValidationError } from "./errors";
 
 export type NewProject = {
   name: string;
+  category: ProjectCategory;
   clientName?: string | null;
   startDate?: string | null;
   targetLaunchDate?: string | null;
@@ -22,6 +29,8 @@ export type NewProject = {
 export async function createProject(ctx: Ctx, input: NewProject) {
   assertCan(ctx, "project:manage");
   if (!input.name.trim()) throw new ValidationError("Name the project");
+  if (!(PROJECT_CATEGORIES as readonly string[]).includes(input.category))
+    throw new ValidationError("Pick a project category");
   if (input.startDate && input.targetLaunchDate && input.targetLaunchDate < input.startDate)
     throw new ValidationError("Launch date is before the start date");
 
@@ -31,6 +40,7 @@ export async function createProject(ctx: Ctx, input: NewProject) {
       .values({
         organizationId: ctx.organizationId,
         name: input.name.trim(),
+        category: input.category,
         clientName: input.clientName?.trim() || null,
         startDate: input.startDate || null,
         targetLaunchDate: input.targetLaunchDate || null,
@@ -43,7 +53,43 @@ export async function createProject(ctx: Ctx, input: NewProject) {
       entityId: row.id,
       action: "project.create",
       projectId: row.id,
-      after: { name: row.name, clientName: row.clientName, targetLaunchDate: row.targetLaunchDate },
+      after: {
+        name: row.name,
+        category: row.category,
+        clientName: row.clientName,
+        targetLaunchDate: row.targetLaunchDate,
+      },
+    });
+    return row;
+  });
+}
+
+/** Re-tag a project for the projects-home tabs. Same gates; category is for sorting only. */
+export async function setProjectCategory(ctx: Ctx, projectId: string, category: ProjectCategory) {
+  const scoped = await projectCtx(ctx, projectId);
+  assertCan(scoped, "project:manage");
+  if (!(PROJECT_CATEGORIES as readonly string[]).includes(category))
+    throw new ValidationError("Pick a project category");
+
+  return db.transaction(async (tx) => {
+    const existing = await tx.query.project.findFirst({
+      where: and(eq(project.id, projectId), eq(project.organizationId, ctx.organizationId)),
+    });
+    if (!existing) throw new NotFoundError("Project");
+    if (existing.category === category) return existing;
+    const [row] = await tx
+      .update(project)
+      .set({ category, updatedAt: new Date() })
+      .where(and(eq(project.id, projectId), eq(project.organizationId, ctx.organizationId)))
+      .returning();
+    if (!row) throw new NotFoundError("Project");
+    await recordAudit(tx, ctx, {
+      entity: "project",
+      entityId: row.id,
+      action: "project.category_set",
+      projectId: row.id,
+      before: { category: existing.category },
+      after: { category },
     });
     return row;
   });

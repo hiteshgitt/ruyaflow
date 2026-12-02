@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { Field } from "@/components/field";
 import { FormAlert } from "@/components/form-alert";
@@ -19,11 +19,21 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { PROJECT_CATEGORY_LABEL, PROJECT_CATEGORY_OPTIONS } from "@/lib/display";
+import { PROJECT_CATEGORIES } from "@/server/db/schema/enums";
 import { createProject } from "./actions";
 
 const schema = z
   .object({
     name: z.string().trim().min(1, "Name the project").max(200),
+    category: z.enum(PROJECT_CATEGORIES),
     clientName: z.string().trim().max(200),
     startDate: z.iso.date().or(z.literal("")),
     targetLaunchDate: z.iso.date().or(z.literal("")),
@@ -40,7 +50,13 @@ export function NewProjectDialog() {
   const [error, setError] = useState<string | null>(null);
   const form = useForm<Values>({
     resolver: zodResolver(schema),
-    defaultValues: { name: "", clientName: "", startDate: "", targetLaunchDate: "" },
+    defaultValues: {
+      name: "",
+      category: "website",
+      clientName: "",
+      startDate: "",
+      targetLaunchDate: "",
+    },
   });
 
   async function onSubmit(v: Values) {
@@ -62,7 +78,9 @@ export function NewProjectDialog() {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>New project</DialogTitle>
-          <DialogDescription>One project per website. Add its pages next.</DialogDescription>
+          <DialogDescription>
+            Pick whether this is a website, landing page, or daily changes work — then add pages.
+          </DialogDescription>
         </DialogHeader>
         <form
           id="new-project"
@@ -76,6 +94,30 @@ export function NewProjectDialog() {
               aria-invalid={!!errors.name}
               aria-describedby={errors.name ? "np-name-error" : undefined}
               {...form.register("name")}
+            />
+          </Field>
+          <Field id="np-category" label="Category" error={errors.category?.message}>
+            <Controller
+              control={form.control}
+              name="category"
+              render={({ field }) => (
+                <Select value={field.value} onValueChange={field.onChange}>
+                  <SelectTrigger
+                    id="np-category"
+                    aria-invalid={!!errors.category}
+                    aria-describedby={errors.category ? "np-category-error" : undefined}
+                  >
+                    <SelectValue placeholder="Choose category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PROJECT_CATEGORY_OPTIONS.map((c) => (
+                      <SelectItem key={c} value={c}>
+                        {PROJECT_CATEGORY_LABEL[c]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
             />
           </Field>
           <Field id="np-client" label="Client (optional)" error={errors.clientName?.message}>

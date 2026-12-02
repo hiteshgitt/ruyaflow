@@ -11,6 +11,7 @@ import {
   createProject,
   findDuplicatePages,
   listProjectMembers,
+  setProjectCategory,
   updateProjectMember,
 } from "@/server/services/projects";
 import {
@@ -149,22 +150,44 @@ describe("member roles", () => {
 
 describe("projects and pages", () => {
   it("creates a project with audit; non-managers cannot", async () => {
-    const p = await createProject(pm, { name: " Acme site ", targetLaunchDate: "2026-12-01" });
+    const p = await createProject(pm, {
+      name: " Acme site ",
+      category: "landing_page",
+      targetLaunchDate: "2026-12-01",
+    });
     expect(p.name).toBe("Acme site");
+    expect(p.category).toBe("landing_page");
     const audit = await db.query.auditEvent.findFirst({ where: eq(auditEvent.entityId, p.id) });
     expect(audit?.action).toBe("project.create");
-    await expect(createProject(dev, { name: "Nope" })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(createProject(dev, { name: "Nope", category: "website" })).rejects.toBeInstanceOf(
+      ForbiddenError,
+    );
     await expect(
       createProject(pm, {
         name: "Backwards",
+        category: "website",
         startDate: "2026-12-01",
         targetLaunchDate: "2026-11-01",
       }),
     ).rejects.toBeInstanceOf(ValidationError);
   });
 
+  it("retags project category with audit", async () => {
+    const p = await createProject(pm, { name: "Retag", category: "website" });
+    const updated = await setProjectCategory(pm, p.id, "daily_changes");
+    expect(updated.category).toBe("daily_changes");
+    const audit = await db.query.auditEvent.findFirst({
+      where: and(eq(auditEvent.entityId, p.id), eq(auditEvent.action, "project.category_set")),
+    });
+    expect(audit?.before).toMatchObject({ category: "website" });
+    expect(audit?.after).toMatchObject({ category: "daily_changes" });
+    await expect(setProjectCategory(dev, p.id, "landing_page")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+
   it("adds pages with sequential keys across calls", async () => {
-    const p = await createProject(pm, { name: "Keys" });
+    const p = await createProject(pm, { name: "Keys", category: "website" });
     const first = await addPages(pm, p.id, [
       { name: "Home" },
       { name: "About", path: "/about" },
@@ -176,7 +199,7 @@ describe("projects and pages", () => {
   });
 
   it("refuses duplicate pages until confirmed; different pages go through", async () => {
-    const p = await createProject(pm, { name: "Dups" });
+    const p = await createProject(pm, { name: "Dups", category: "daily_changes" });
     await addPages(pm, p.id, [{ name: "Careers", path: "/careers" }]);
     const dups = await findDuplicatePages(pm, p.id, [
       { name: "careers" },

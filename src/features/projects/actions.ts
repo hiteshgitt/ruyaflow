@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { type ActionResult, parse, run } from "@/server/action-utils";
 import { getCtx } from "@/server/auth/session";
-import { PAGE_PRIORITIES, ROLES, SEO_OWNERS } from "@/server/db/schema/enums";
+import { PAGE_PRIORITIES, PROJECT_CATEGORIES, ROLES, SEO_OWNERS } from "@/server/db/schema/enums";
 import { setProjectSeoOwner as setProjectSeoOwnerSvc } from "@/server/services/checklists";
 import type { DuplicatePage } from "@/lib/sitemap";
 import { PAGE_ROLE_SLOTS } from "@/lib/team";
@@ -19,15 +19,18 @@ import {
   clearKickoff as clearKickoffSvc,
   createProject as createProjectSvc,
   recordKickoff as recordKickoffSvc,
+  setProjectCategory as setProjectCategorySvc,
   updateProjectMember as updateProjectMemberSvc,
 } from "@/server/services/projects";
 
 const id = z.string().min(1).max(64);
 const date = z.iso.date().or(z.literal("")).optional();
 const projectRole = z.enum(ROLES).exclude(["org_admin"]);
+const projectCategory = z.enum(PROJECT_CATEGORIES);
 
 const projectInput = z.object({
   name: z.string().trim().min(1, "Name the project").max(200),
+  category: projectCategory,
   clientName: z.string().trim().max(200).optional(),
   startDate: date,
   targetLaunchDate: date,
@@ -40,6 +43,19 @@ export async function createProject(
     const { ctx } = await getCtx();
     const row = await createProjectSvc(ctx, parse(projectInput, input));
     return { id: row.id };
+  });
+}
+
+const categoryInput = z.object({ projectId: id, category: projectCategory });
+
+export async function setProjectCategory(
+  input: z.input<typeof categoryInput>,
+): Promise<ActionResult<null>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    const v = parse(categoryInput, input);
+    await setProjectCategorySvc(ctx, v.projectId, v.category);
+    return null;
   });
 }
 

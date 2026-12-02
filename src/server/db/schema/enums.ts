@@ -20,6 +20,9 @@ export const STAGES = ["design", "development", "qa", "internal_review", "done"]
 export type Stage = (typeof STAGES)[number];
 
 export const PROJECT_STATUSES = ["active", "on_hold", "completed", "archived"] as const;
+/** How the delivery work is shaped — same gates, different day-to-day rhythm. */
+export const PROJECT_CATEGORIES = ["website", "landing_page", "daily_changes"] as const;
+export type ProjectCategory = (typeof PROJECT_CATEGORIES)[number];
 export const PAGE_PRIORITIES = ["low", "medium", "high", "critical"] as const;
 export type PagePriority = (typeof PAGE_PRIORITIES)[number];
 export const DESIGN_STATUSES = [
@@ -105,6 +108,7 @@ export type SessionEndReason = (typeof SESSION_END_REASONS)[number];
 
 export const stageEnum = pgEnum("stage", STAGES);
 export const projectStatusEnum = pgEnum("project_status", PROJECT_STATUSES);
+export const projectCategoryEnum = pgEnum("project_category", PROJECT_CATEGORIES);
 export const pagePriorityEnum = pgEnum("page_priority", PAGE_PRIORITIES);
 export const designStatusEnum = pgEnum("design_status", DESIGN_STATUSES);
 export const workItemTypeEnum = pgEnum("work_item_type", WORK_ITEM_TYPES);

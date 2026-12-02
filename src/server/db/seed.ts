@@ -294,16 +294,14 @@ async function main() {
 
   const orgId = crypto.randomUUID();
   await db.insert(organization).values({ id: orgId, name: "RuyaLab", slug: ORG_SLUG });
-  await db
-    .insert(member)
-    .values(
-      PEOPLE.map((p) => ({
-        id: crypto.randomUUID(),
-        organizationId: orgId,
-        userId: must(p.key),
-        role: p.role,
-      })),
-    );
+  await db.insert(member).values(
+    PEOPLE.map((p) => ({
+      id: crypto.randomUUID(),
+      organizationId: orgId,
+      userId: must(p.key),
+      role: p.role,
+    })),
+  );
 
   const [proj] = await db
     .insert(project)
@@ -311,6 +309,7 @@ async function main() {
       organizationId: orgId,
       name: "Northwind Coffee — website relaunch",
       clientName: "Northwind Coffee Co.",
+      category: "website",
       ownerId: must("pm"),
       startDate: days(-30),
       targetLaunchDate: days(21),
@@ -518,21 +517,19 @@ async function main() {
         requestedById: must("qa"),
       });
 
-    await db
-      .insert(comment)
-      .values([
-        { ...base, authorId: must("pm"), body: `Kickoff notes for ${spec.name} — internal only.` },
-        ...(spec.stage === "done"
-          ? [
-              {
-                ...base,
-                authorId: must("pm"),
-                body: "Ready for your review on staging.",
-                visibility: "client" as const,
-              },
-            ]
-          : []),
-      ]);
+    await db.insert(comment).values([
+      { ...base, authorId: must("pm"), body: `Kickoff notes for ${spec.name} — internal only.` },
+      ...(spec.stage === "done"
+        ? [
+            {
+              ...base,
+              authorId: must("pm"),
+              body: "Ready for your review on staging.",
+              visibility: "client" as const,
+            },
+          ]
+        : []),
+    ]);
 
     await db.insert(auditEvent).values({
       organizationId: orgId,

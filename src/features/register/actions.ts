@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { CRITERIA, type CriterionCode } from "@/lib/gates";
-import { type ActionResult, parse, run } from "@/server/action-utils";
+import { type ActionResult, parse, run, runSafe } from "@/server/action-utils";
 import { getCtx } from "@/server/auth/session";
 import {
   APPROVAL_DECISIONS,
@@ -242,7 +242,7 @@ export async function pauseWorkItem(itemId: string): Promise<ActionResult<null>>
 export async function loadMyRunningTask(): Promise<
   ActionResult<Awaited<ReturnType<typeof getMyRunningTaskSvc>>>
 > {
-  return run(async () => {
+  return runSafe(async () => {
     const { ctx } = await getCtx();
     return getMyRunningTaskSvc(ctx);
   });
