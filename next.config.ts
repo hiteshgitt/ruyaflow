@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
   experimental: {
     // Bug attachments and project documents: up to 5 files × 10 MB, plus multipart overhead.
     serverActions: { bodySizeLimit: "55mb" },
+    agentUpgrade: "security",
   },
   turbopack: {
     rules: {
