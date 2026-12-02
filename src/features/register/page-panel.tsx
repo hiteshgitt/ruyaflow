@@ -65,14 +65,16 @@ import {
   recordApproval,
   requestException,
   addWorkItem,
+  pauseWorkItem,
   removeWorkItem,
   setPageLink,
+  setWorkItemEstimate,
   setWorkItemState,
   startWorkItem,
   transition,
   updateChecklistItem,
 } from "./actions";
-import { TIMED_STAGES, formatDuration, taskTiming } from "@/lib/time";
+import { TIMED_STAGES, formatDuration, formatEstimateMinutes, taskTiming } from "@/lib/time";
 import { assignPageRole } from "@/features/projects/actions";
 import { LEAD_LABEL, PAGE_ROLE_SLOTS, type PageRoleSlot, SLOT_LABEL, stageSlot } from "@/lib/team";
 import { SourceTip } from "./cells";
@@ -1707,6 +1709,7 @@ const WORK_ITEM_LABEL: Record<WorkItemType, string> = {
 /**
  * The developer's own task list. Progress is done/total of these tasks — nobody types a
  * percentage and nothing is estimated by AI. Out-of-scope tasks need a reason and stay listed.
+ * Active time needs an estimate before Start; Pause/Resume keep context switches out of the clock.
  */
 function WorkItemList({
   pageId,
@@ -1724,6 +1727,8 @@ function WorkItemList({
   const [title, setTitle] = useState("");
   const [type, setType] = useState<WorkItemType>("frontend");
   const [excluding, setExcluding] = useState<string | null>(null);
+  const [estimating, setEstimating] = useState<string | null>(null);
+  const [estimateDraft, setEstimateDraft] = useState("");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -1751,12 +1756,17 @@ function WorkItemList({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <StatusChip {...implementationChip(progress)} />
-        <span className="text-ink-muted">Counted from ticked tasks — not typed in, not AI.</span>
+        <span className="text-ink-muted">
+          Counted from ticked tasks. Active time is Start/Pause sessions — estimate required first.
+        </span>
       </div>
       {items.length > 0 && (
         <ul className="divide-y divide-border rounded-2xl border border-border">
           {items.map((w) => {
             const boxId = `task-${w.id}`;
+            const timing = taskTiming(w);
+            const running = timing.state === "running";
+            const paused = timing.state === "paused";
             return (
               <li key={w.id} className="flex flex-col gap-2 px-4 py-3">
                 <div className="flex items-center justify-between gap-3">
@@ -1789,27 +1799,62 @@ function WorkItemList({
                       {!w.excluded && <TaskTimingNote item={w} />}
                     </label>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                     <StatusChip
                       {...(w.excluded
                         ? { tone: "neutral", label: "Out of scope" }
                         : w.done
                           ? { tone: "positive", label: "Done" }
-                          : { tone: "progress", label: "Open" })}
+                          : running
+                            ? { tone: "progress", label: "Running" }
+                            : paused
+                              ? { tone: "attention", label: "Paused" }
+                              : { tone: "progress", label: "Open" })}
                     />
                     {editable && (
                       <>
-                        {!w.excluded && !w.done && !w.startedAt && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={pending}
-                            onClick={() => act(() => startWorkItem(w.id))}
-                            aria-label={`Start ${w.title}`}
-                          >
-                            Start
-                          </Button>
+                        {!w.excluded && !w.done && (
+                          <>
+                            {!w.estimateMinutes && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={pending}
+                                onClick={() => {
+                                  setEstimating(w.id);
+                                  setEstimateDraft("");
+                                }}
+                                aria-label={`Set estimate for ${w.title}`}
+                              >
+                                Estimate
+                              </Button>
+                            )}
+                            {w.estimateMinutes && !running && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={pending}
+                                onClick={() => act(() => startWorkItem(w.id))}
+                                aria-label={paused ? `Resume ${w.title}` : `Start ${w.title}`}
+                              >
+                                {paused ? "Resume" : "Start"}
+                              </Button>
+                            )}
+                            {running && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={pending}
+                                onClick={() => act(() => pauseWorkItem(w.id))}
+                                aria-label={`Pause ${w.title}`}
+                              >
+                                Pause
+                              </Button>
+                            )}
+                          </>
                         )}
                         {w.excluded ? (
                           <Button
@@ -1855,6 +1900,50 @@ function WorkItemList({
                     )}
                   </div>
                 </div>
+                {estimating === w.id && (
+                  <form
+                    noValidate
+                    onSubmit={(ev) => {
+                      ev.preventDefault();
+                      const mins = Number.parseInt(estimateDraft, 10);
+                      if (!Number.isFinite(mins) || mins < 1) {
+                        return setError("Enter estimate in minutes (at least 1).");
+                      }
+                      act(
+                        () => setWorkItemEstimate({ itemId: w.id, estimateMinutes: mins }),
+                        () => setEstimating(null),
+                      );
+                    }}
+                    className="flex flex-col gap-2 rounded-xl bg-surface-muted p-3 sm:flex-row sm:items-end"
+                  >
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                      <Label htmlFor={`${boxId}-estimate`}>Estimate (minutes)</Label>
+                      <Input
+                        id={`${boxId}-estimate`}
+                        type="number"
+                        min={1}
+                        max={60 * 24 * 14}
+                        value={estimateDraft}
+                        onChange={(ev) => setEstimateDraft(ev.target.value)}
+                        placeholder="e.g. 120"
+                        className="bg-surface"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <Button type="submit" size="sm" disabled={pending}>
+                        Save estimate
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setEstimating(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </form>
+                )}
                 {excluding === w.id && (
                   <form
                     noValidate
@@ -1941,16 +2030,17 @@ function WorkItemList({
 
 function TaskTimingNote({ item }: { item: Evidence["workItems"][number] }) {
   const t = taskTiming(item);
-  const text =
-    t.state === "running"
-      ? `Started ${relativeTime(t.since)}`
-      : t.state === "finished"
-        ? `Took ${formatDuration(t.ms)}`
-        : t.state === "finished_unknown_start"
-          ? "Start not recorded"
-          : null;
-  if (!text) return null;
-  return <span className="block text-xs text-ink-muted tabular-nums">{text}</span>;
+  const est = formatEstimateMinutes(item.estimateMinutes);
+  const bits: string[] = [];
+  if (item.estimateMinutes) bits.push(`Est ${est}`);
+  if (t.state === "running") bits.push(`Active ${formatDuration(t.ms)} · running`);
+  else if (t.state === "paused") bits.push(`Active ${formatDuration(t.ms)} · paused`);
+  else if (t.state === "finished")
+    bits.push(`Active ${formatDuration(t.ms)}${t.overEstimate ? " · over estimate" : ""}`);
+  else if (t.state === "finished_unknown_start") bits.push("Start not recorded");
+  else if (!item.estimateMinutes) bits.push("Estimate required to start");
+  if (bits.length === 0) return null;
+  return <span className="block text-xs text-ink-muted tabular-nums">{bits.join(" · ")}</span>;
 }
 
 /* ---------- Time on page ---------- */

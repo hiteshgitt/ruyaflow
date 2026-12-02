@@ -22,7 +22,11 @@ import { getPageTime } from "@/server/services/time";
 import { ValidationError } from "@/server/services/errors";
 import {
   addWorkItem as addWorkItemSvc,
+  assignWorkItem as assignWorkItemSvc,
+  getMyRunningTask as getMyRunningTaskSvc,
+  pauseWorkItem as pauseWorkItemSvc,
   removeWorkItem as removeWorkItemSvc,
+  setWorkItemEstimate as setWorkItemEstimateSvc,
   setWorkItemState as setWorkItemStateSvc,
   startWorkItem as startWorkItemSvc,
 } from "@/server/services/work-items";
@@ -144,6 +148,7 @@ const workItemAddInput = z.object({
   pageId: id,
   title: z.string().trim().min(1, "Describe the task").max(300),
   type: z.enum(WORK_ITEM_TYPES),
+  assigneeId: id.nullable().optional(),
 });
 
 export async function addWorkItem(
@@ -153,6 +158,42 @@ export async function addWorkItem(
     const { ctx } = await getCtx();
     const v = parse(workItemAddInput, input);
     await addWorkItemSvc(ctx, v.pageId, v);
+    return null;
+  });
+}
+
+const workItemEstimateInput = z.object({
+  itemId: id,
+  estimateMinutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(60 * 24 * 14),
+});
+
+export async function setWorkItemEstimate(
+  input: z.input<typeof workItemEstimateInput>,
+): Promise<ActionResult<null>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    const v = parse(workItemEstimateInput, input);
+    await setWorkItemEstimateSvc(ctx, v.itemId, v.estimateMinutes);
+    return null;
+  });
+}
+
+const workItemAssignInput = z.object({
+  itemId: id,
+  assigneeId: id.nullable(),
+});
+
+export async function assignWorkItem(
+  input: z.input<typeof workItemAssignInput>,
+): Promise<ActionResult<null>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    const v = parse(workItemAssignInput, input);
+    await assignWorkItemSvc(ctx, v.itemId, v.assigneeId);
     return null;
   });
 }
@@ -187,6 +228,23 @@ export async function startWorkItem(itemId: string): Promise<ActionResult<null>>
     const { ctx } = await getCtx();
     await startWorkItemSvc(ctx, parse(id, itemId));
     return null;
+  });
+}
+
+export async function pauseWorkItem(itemId: string): Promise<ActionResult<null>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    await pauseWorkItemSvc(ctx, parse(id, itemId));
+    return null;
+  });
+}
+
+export async function loadMyRunningTask(): Promise<
+  ActionResult<Awaited<ReturnType<typeof getMyRunningTaskSvc>>>
+> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    return getMyRunningTaskSvc(ctx);
   });
 }
 

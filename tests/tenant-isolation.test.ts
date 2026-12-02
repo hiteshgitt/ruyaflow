@@ -47,7 +47,10 @@ import { setTeamLead } from "@/server/services/team";
 import { getPageTime, getProjectTime } from "@/server/services/time";
 import {
   addWorkItem,
+  getMyRunningTask,
+  pauseWorkItem,
   removeWorkItem,
+  setWorkItemEstimate,
   setWorkItemState,
   startWorkItem,
 } from "@/server/services/work-items";
@@ -257,17 +260,22 @@ describe("tenant isolation", () => {
     expect(after?.isLead).toBe(false);
   });
 
-  it("cannot add, tick or remove another org's development tasks", async () => {
+  it("cannot add, tick, estimate, start or pause another org's development tasks", async () => {
     await expect(addWorkItem(a, bPageId, { title: "x", type: "frontend" })).rejects.toBeInstanceOf(
       NotFoundError,
     );
     const w = await addWorkItem(b, bPageId, { title: "Hero", type: "frontend" });
     await expect(setWorkItemState(a, w.id, "done")).rejects.toBeInstanceOf(NotFoundError);
     await expect(removeWorkItem(a, w.id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(setWorkItemEstimate(a, w.id, 30)).rejects.toBeInstanceOf(NotFoundError);
     await expect(startWorkItem(a, w.id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(pauseWorkItem(a, w.id)).rejects.toBeInstanceOf(NotFoundError);
     const after = await db.query.workItem.findFirst({ where: eq(workItem.id, w.id) });
     expect(after?.done).toBe(false);
     expect(after?.startedAt).toBeNull();
+    expect(after?.estimateMinutes).toBeNull();
+    // Org A must not see org B's running task via the sticky-timer query.
+    expect(await getMyRunningTask(a)).toBeNull();
   });
 
   it("cannot read time on another org's pages or project", async () => {

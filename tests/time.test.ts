@@ -1,11 +1,18 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { type Ctx, ForbiddenError } from "@/server/auth/permissions";
 import { db } from "@/server/db";
-import { auditEvent, projectMember, workItem } from "@/server/db/schema";
+import { auditEvent, projectMember, workItemSession } from "@/server/db/schema";
 import { ValidationError } from "@/server/services/errors";
 import { getPageTime, getProjectTime } from "@/server/services/time";
-import { addWorkItem, setWorkItemState, startWorkItem } from "@/server/services/work-items";
+import {
+  addWorkItem,
+  getMyRunningTask,
+  pauseWorkItem,
+  setWorkItemEstimate,
+  setWorkItemState,
+  startWorkItem,
+} from "@/server/services/work-items";
 import { makeOrg, makePage, makeProject, makeUser } from "./fixtures";
 
 const d = (day: number) => new Date(Date.UTC(2026, 9, day));
@@ -15,28 +22,36 @@ let orgId: string;
 let projectId: string;
 let pm: Ctx;
 let dev: Ctx;
+let lead: Ctx;
 let designerA: Ctx;
 let designerB: Ctx;
 let client: Ctx;
 
 beforeAll(async () => {
+  process.env.RUYAFLOW_DISABLE_JOBS = "1";
   orgId = await makeOrg("time");
   projectId = (await makeProject(orgId, { baselineApproved: true })).id;
   pm = await makeUser(orgId, "project_manager");
   dev = await makeUser(orgId, "developer");
+  lead = await makeUser(orgId, "developer");
   designerA = await makeUser(orgId, "designer");
   designerB = await makeUser(orgId, "designer");
   client = await makeUser(orgId, "client_reviewer");
-  await db
-    .insert(projectMember)
-    .values(
-      [dev, designerA, designerB, client].map((c) => ({
-        organizationId: orgId,
-        projectId,
-        userId: c.userId,
-        role: c.role,
-      })),
-    );
+  await db.insert(projectMember).values([
+    ...[dev, designerA, designerB, client].map((c) => ({
+      organizationId: orgId,
+      projectId,
+      userId: c.userId,
+      role: c.role,
+    })),
+    {
+      organizationId: orgId,
+      projectId,
+      userId: lead.userId,
+      role: "developer",
+      isLead: true,
+    },
+  ]);
 });
 
 async function event(pageId: string, at: Date, action: string, before: unknown, after: unknown) {
@@ -55,45 +70,86 @@ async function event(pageId: string, at: Date, action: string, before: unknown, 
   });
 }
 
-describe("task start and finish", () => {
-  it("Start stamps who and when; ticking done stamps the finish", async () => {
+describe("task sessions, estimate gate and switch", () => {
+  it("refuses Start without an estimate", async () => {
     const p = await makePage(orgId, projectId, { stage: "development" });
     const w = await addWorkItem(dev, p.id, { title: "Hero", type: "frontend" });
-    await startWorkItem(dev, w.id);
     await expect(startWorkItem(dev, w.id)).rejects.toBeInstanceOf(ValidationError);
-    await setWorkItemState(dev, w.id, "done");
-    const row = await db.query.workItem.findFirst({ where: eq(workItem.id, w.id) });
-    expect(row?.startedById).toBe(dev.userId);
-    expect(row?.startedAt).toBeInstanceOf(Date);
-    expect(row?.completedAt).toBeInstanceOf(Date);
-    await expect(startWorkItem(dev, w.id)).rejects.toBeInstanceOf(ValidationError);
-
-    // Reopening clears the finish; the start stays.
-    await setWorkItemState(dev, w.id, "open");
-    const reopened = await db.query.workItem.findFirst({ where: eq(workItem.id, w.id) });
-    expect(reopened?.completedAt).toBeNull();
-    expect(reopened?.startedAt).toBeInstanceOf(Date);
-
-    const audit = await db.query.auditEvent.findFirst({
-      where: and(eq(auditEvent.entityId, w.id), eq(auditEvent.action, "work_item.start")),
-    });
-    expect(audit?.actorId).toBe(dev.userId);
   });
 
-  it("out-of-scope tasks can't be started, and only the implementation side starts tasks", async () => {
+  it("estimate notifies the lead; Start opens a session; Pause closes it", async () => {
     const p = await makePage(orgId, projectId, { stage: "development" });
-    const w = await addWorkItem(dev, p.id, { title: "Map", type: "integration" });
-    await expect(startWorkItem(designerA, w.id)).rejects.toBeInstanceOf(ForbiddenError);
-    await setWorkItemState(dev, w.id, "excluded", "Dropped");
-    await expect(startWorkItem(dev, w.id)).rejects.toBeInstanceOf(ValidationError);
+    const w = await addWorkItem(dev, p.id, { title: "Hero", type: "frontend" });
+    await setWorkItemEstimate(dev, w.id, 90);
+    const notice = await db.query.auditEvent.findFirst({
+      where: and(eq(auditEvent.entityId, w.id), eq(auditEvent.action, "work_item.estimate")),
+    });
+    expect(notice?.actorId).toBe(dev.userId);
+
+    await startWorkItem(dev, w.id);
+    const running = await getMyRunningTask(dev);
+    expect(running?.workItemId).toBe(w.id);
+    expect(running?.estimateMinutes).toBe(90);
+
+    const open = await db.query.workItemSession.findFirst({
+      where: and(eq(workItemSession.workItemId, w.id), isNull(workItemSession.endedAt)),
+    });
+    expect(open?.userId).toBe(dev.userId);
+
+    await pauseWorkItem(dev, w.id);
+    expect(await getMyRunningTask(dev)).toBeNull();
+    const closed = await db.query.workItemSession.findFirst({
+      where: eq(workItemSession.id, open!.id),
+    });
+    expect(closed?.endReason).toBe("pause");
+    expect(closed?.endedAt).toBeInstanceOf(Date);
+
+    await startWorkItem(dev, w.id);
+    await setWorkItemState(dev, w.id, "done");
+    const doneOpen = await db.query.workItemSession.findFirst({
+      where: and(eq(workItemSession.workItemId, w.id), isNull(workItemSession.endedAt)),
+    });
+    expect(doneOpen).toBeUndefined();
+    const { tasks } = await getPageTime(pm, p.id);
+    expect(tasks.find((t) => t.id === w.id)?.timing.state).toBe("finished");
   });
 
-  it("a task ticked without Start has no known duration", async () => {
+  it("starting another task auto-pauses the current one", async () => {
+    const p = await makePage(orgId, projectId, { stage: "development" });
+    const a = await addWorkItem(dev, p.id, { title: "A", type: "frontend" });
+    const b = await addWorkItem(dev, p.id, { title: "B", type: "frontend" });
+    await setWorkItemEstimate(dev, a.id, 30);
+    await setWorkItemEstimate(dev, b.id, 30);
+    await startWorkItem(dev, a.id);
+    await startWorkItem(dev, b.id);
+
+    const aSessions = await db
+      .select()
+      .from(workItemSession)
+      .where(eq(workItemSession.workItemId, a.id));
+    expect(aSessions).toHaveLength(1);
+    expect(aSessions[0]?.endReason).toBe("switch");
+    expect(aSessions[0]?.endedAt).toBeInstanceOf(Date);
+
+    const running = await getMyRunningTask(dev);
+    expect(running?.workItemId).toBe(b.id);
+  });
+
+  it("a task ticked without Start has no known active duration", async () => {
     const p = await makePage(orgId, projectId, { stage: "development" });
     const w = await addWorkItem(dev, p.id, { title: "Footer", type: "frontend" });
     await setWorkItemState(dev, w.id, "done");
     const { tasks } = await getPageTime(pm, p.id);
     expect(tasks.find((t) => t.id === w.id)?.timing).toEqual({ state: "finished_unknown_start" });
+  });
+
+  it("out-of-scope tasks can't be started, and only the implementation side starts tasks", async () => {
+    const p = await makePage(orgId, projectId, { stage: "development" });
+    const w = await addWorkItem(dev, p.id, { title: "Map", type: "integration" });
+    await setWorkItemEstimate(dev, w.id, 20);
+    await expect(startWorkItem(designerA, w.id)).rejects.toBeInstanceOf(ForbiddenError);
+    await setWorkItemState(dev, w.id, "excluded", "Dropped");
+    await expect(startWorkItem(dev, w.id)).rejects.toBeInstanceOf(ValidationError);
   });
 });
 
@@ -105,7 +161,6 @@ describe("time on page from the audit log", () => {
       designerId: designerB.userId,
       developerId: dev.userId,
     });
-    // Designer A is replaced by B on day 4, after the first design stretch ended.
     await event(p.id, d(3), "stage.advance", { stage: "design" }, { stage: "development" });
     await event(
       p.id,

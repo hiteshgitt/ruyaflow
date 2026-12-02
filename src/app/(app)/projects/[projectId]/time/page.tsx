@@ -60,9 +60,11 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
       {back}
       <h1 className="mt-2 text-xl font-extrabold tracking-tight">Time on pages</h1>
       <p className="mt-1 max-w-3xl text-sm text-ink-muted">
-        Calendar time each page spent in each stage, and who held it — rebuilt from the activity
-        log. It is elapsed time, not hours worked: waiting on feedback or a weekend counts too.
-        Nothing here is typed in by people.
+        Two clocks: <strong className="font-semibold text-ink">cycle time</strong> is calendar
+        elapsed in each stage (waiting and weekends count).{" "}
+        <strong className="font-semibold text-ink">Active time</strong> is Start/Pause sessions on
+        tasks — switching work pauses the previous task. Estimates are labels; overtime still
+        counts.
       </p>
 
       <section aria-labelledby="by-page" className="mt-6">
@@ -201,12 +203,13 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
 
       <section aria-labelledby="by-task" className="mt-8">
         <h2 id="by-task" className="mb-1 text-base font-bold">
-          Development tasks
+          Active time (development tasks)
         </h2>
         <p className="mb-2 text-sm text-ink-muted">
-          From the Start button to ticking the task done.
+          Sum of Start/Pause sessions per person. Over estimate means active time exceeded the
+          commitment label — that is expected and visible, not blocked.
           {doneWithoutStart > 0 &&
-            ` ${doneWithoutStart} finished ${doneWithoutStart === 1 ? "task was" : "tasks were"} ticked without pressing Start, so ${doneWithoutStart === 1 ? "its" : "their"} time is unknown and left out.`}
+            ` ${doneWithoutStart} finished ${doneWithoutStart === 1 ? "task was" : "tasks were"} ticked without any session, so ${doneWithoutStart === 1 ? "its" : "their"} active time is unknown and left out.`}
         </p>
         <div className="overflow-x-auto rounded-2xl border bg-surface">
           <table className="w-full text-[13px]">
@@ -224,12 +227,15 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
                 <th scope="col" className={th}>
                   Running now
                 </th>
+                <th scope="col" className={th}>
+                  Over estimate
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {taskPeople.length === 0 && (
                 <tr>
-                  <td colSpan={4} className={`${td} text-ink-muted`}>
+                  <td colSpan={5} className={`${td} text-ink-muted`}>
                     No tasks have been started yet.
                   </td>
                 </tr>
@@ -242,6 +248,7 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
                   <td className={td}>{r.tasksTimed}</td>
                   <td className={td}>{formatDuration(r.avgTaskMs)}</td>
                   <td className={td}>{r.tasksRunning}</td>
+                  <td className={td}>{r.tasksOverEstimate}</td>
                 </tr>
               ))}
             </tbody>

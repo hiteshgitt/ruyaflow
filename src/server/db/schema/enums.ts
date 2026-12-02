@@ -99,6 +99,9 @@ export const AI_DISPOSITIONS = ["pending", "accepted", "rejected", "ignored"] as
 /** Agency size asked on the public book-a-demo form. */
 export const LEAD_TEAM_SIZES = ["1-5", "6-15", "16-50", "51+"] as const;
 export type LeadTeamSize = (typeof LEAD_TEAM_SIZES)[number];
+/** Why an active work session was closed. */
+export const SESSION_END_REASONS = ["pause", "switch", "done", "reassign"] as const;
+export type SessionEndReason = (typeof SESSION_END_REASONS)[number];
 
 export const stageEnum = pgEnum("stage", STAGES);
 export const projectStatusEnum = pgEnum("project_status", PROJECT_STATUSES);
@@ -121,4 +124,5 @@ export const visibilityEnum = pgEnum("visibility", VISIBILITIES);
 export const actorTypeEnum = pgEnum("actor_type", ACTOR_TYPES);
 export const aiDispositionEnum = pgEnum("ai_disposition", AI_DISPOSITIONS);
 export const leadTeamSizeEnum = pgEnum("lead_team_size", LEAD_TEAM_SIZES);
+export const sessionEndReasonEnum = pgEnum("session_end_reason", SESSION_END_REASONS);
 export type WorkItemType = (typeof WORK_ITEM_TYPES)[number];

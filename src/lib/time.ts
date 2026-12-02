@@ -1,9 +1,9 @@
 import type { Stage } from "@/server/db/schema/enums";
 
 /**
- * Time on page, derived only from recorded events (stage moves, assignments, task start/finish).
- * This is calendar time a page or task spent somewhere — not hours worked — and anything that
- * wasn't recorded is reported as unknown rather than guessed.
+ * Time on page / tasks, derived only from recorded events (stage moves, assignments, sessions).
+ * Stage time is calendar cycle time. Task active time is the sum of Start/Pause sessions —
+ * never typed hours. Missing recordings stay unknown rather than guessed.
  */
 
 /** Which assignment is responsible for the work in each stage. "done" has nobody. */
@@ -78,27 +78,81 @@ export function holderAt(
   return holder;
 }
 
-/** Task timing state. A task ticked without pressing Start has no known duration. */
+export type SessionSegment = { startedAt: Date; endedAt: Date | null };
+
+/** Sum of closed segments plus any open segment up to `now`. */
+export function activeMs(sessions: SessionSegment[], now = new Date()): number {
+  let total = 0;
+  for (const s of sessions) {
+    total += Math.max(0, (s.endedAt ?? now).getTime() - s.startedAt.getTime());
+  }
+  return total;
+}
+
+export function openSession(sessions: SessionSegment[]): SessionSegment | null {
+  return sessions.find((s) => s.endedAt === null) ?? null;
+}
+
+/** Task timing from active sessions. Estimate is a label — overtime still counts. */
 export type TaskTiming =
   | { state: "not_started" }
-  | { state: "running"; since: Date }
-  | { state: "finished"; ms: number }
+  | {
+      state: "running";
+      since: Date;
+      ms: number;
+      estimateMinutes: number | null;
+      overEstimate: boolean;
+    }
+  | {
+      state: "paused";
+      ms: number;
+      estimateMinutes: number | null;
+      overEstimate: boolean;
+    }
+  | {
+      state: "finished";
+      ms: number;
+      estimateMinutes: number | null;
+      overEstimate: boolean;
+    }
   | { state: "finished_unknown_start" };
 
-export function taskTiming(t: {
-  startedAt: Date | null;
-  completedAt: Date | null;
-  done: boolean;
-}): TaskTiming {
+export function taskTiming(
+  t: {
+    done: boolean;
+    estimateMinutes: number | null;
+    sessions: SessionSegment[];
+  },
+  now = new Date(),
+): TaskTiming {
+  const estimateMinutes = t.estimateMinutes;
+  const ms = activeMs(t.sessions, now);
+  const overEstimate =
+    estimateMinutes !== null && estimateMinutes > 0 && ms > estimateMinutes * MINUTE;
+  const open = openSession(t.sessions);
+
   if (t.done) {
-    if (t.startedAt && t.completedAt)
-      return {
-        state: "finished",
-        ms: Math.max(0, t.completedAt.getTime() - t.startedAt.getTime()),
-      };
-    return { state: "finished_unknown_start" };
+    if (t.sessions.length === 0) return { state: "finished_unknown_start" };
+    return { state: "finished", ms, estimateMinutes, overEstimate };
   }
-  return t.startedAt ? { state: "running", since: t.startedAt } : { state: "not_started" };
+  if (open) {
+    return { state: "running", since: open.startedAt, ms, estimateMinutes, overEstimate };
+  }
+  if (t.sessions.length > 0) {
+    return { state: "paused", ms, estimateMinutes, overEstimate };
+  }
+  return { state: "not_started" };
+}
+
+/**
+ * Milliseconds until active time reaches (estimate − 10 min). Null when there is nothing to
+ * schedule (estimate ≤ 10 min, or already past the threshold).
+ */
+export function estimateWarnDelayMs(estimateMinutes: number, activeMsSoFar: number): number | null {
+  if (estimateMinutes <= 10) return null;
+  const warnAtMs = (estimateMinutes - 10) * MINUTE;
+  const delay = warnAtMs - activeMsSoFar;
+  return delay > 0 ? delay : null;
 }
 
 export function average(values: number[]): number | null {
@@ -116,4 +170,13 @@ export function formatDuration(ms: number | null): string {
   if (ms < DAY) return `${Math.round(ms / HOUR)} h`;
   const days = Math.round((ms / DAY) * 10) / 10;
   return `${days} ${days === 1 ? "day" : "days"}`;
+}
+
+/** Format an estimate in minutes for UI labels. */
+export function formatEstimateMinutes(minutes: number | null): string {
+  if (minutes === null) return "No estimate";
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
 }

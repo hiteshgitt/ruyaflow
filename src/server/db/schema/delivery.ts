@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   date,
@@ -27,6 +28,7 @@ import {
   pagePriorityEnum,
   projectStatusEnum,
   seoOwnerEnum,
+  sessionEndReasonEnum,
   stageEnum,
   visibilityEnum,
   workItemTypeEnum,
@@ -132,15 +134,55 @@ export const workItem = pgTable(
     done: boolean().notNull().default(false),
     /** Out of scope — removed from denominators and listed, never counted as done. */
     excluded: boolean().notNull().default(false),
-    /** Pressed "Start" — recorded, never typed in. Null means the start wasn't recorded. */
+    /** First time someone pressed Start — not used for duration (sessions are). */
     startedAt: timestamp({ withTimezone: true }),
     startedById: userRef(),
     /** Set when ticked done, cleared if reopened. */
     completedAt: timestamp({ withTimezone: true }),
-    estimateHours: integer(),
+    /** Commit label in minutes; required before Start. Overtime still counts. */
+    estimateMinutes: integer(),
+    estimateSetAt: timestamp({ withTimezone: true }),
+    estimateSetById: userRef(),
+    /** Set when the estimate-minus-10m warning was sent for the current estimate. */
+    estimateWarningSentAt: timestamp({ withTimezone: true }),
+    /** pg-boss job id for the pending estimate warning, cancelled on pause/switch/done. */
+    estimateWarningJobId: text(),
     ...timestamps,
   },
-  (t) => [index().on(t.organizationId), index().on(t.pageId)],
+  (t) => [index().on(t.organizationId), index().on(t.pageId), index().on(t.assigneeId)],
+);
+
+/**
+ * Active work segments on a task. Duration = sum of closed segments + open segment to now.
+ * At most one open session per user (and per task) — starting another auto-pauses the open one.
+ */
+export const workItemSession = pgTable(
+  "work_item_session",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    workItemId: text()
+      .notNull()
+      .references(() => workItem.id, { onDelete: "cascade" }),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    startedAt: timestamp({ withTimezone: true }).notNull(),
+    endedAt: timestamp({ withTimezone: true }),
+    endReason: sessionEndReasonEnum(),
+    ...timestamps,
+  },
+  (t) => [
+    index().on(t.organizationId),
+    index().on(t.workItemId),
+    index().on(t.userId),
+    uniqueIndex("work_item_session_one_open_per_user")
+      .on(t.organizationId, t.userId)
+      .where(sql`${t.endedAt} is null`),
+    uniqueIndex("work_item_session_one_open_per_item")
+      .on(t.workItemId)
+      .where(sql`${t.endedAt} is null`),
+  ],
 );
 
 export const dependency = pgTable(

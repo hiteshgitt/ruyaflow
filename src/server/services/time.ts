@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { type Ctx, assertCan } from "@/server/auth/permissions";
 import { db } from "@/server/db";
-import { auditEvent, page, user, workItem } from "@/server/db/schema";
+import { auditEvent, page, user, workItem, workItemSession } from "@/server/db/schema";
 import { STAGES, type Stage } from "@/server/db/schema/enums";
 import {
   type AssignmentChange,
@@ -24,8 +24,8 @@ import { projectCtx } from "./access";
 import { NotFoundError } from "./errors";
 
 /**
- * Time on page, rebuilt from the audit log (stage moves, assignments) and task start/finish
- * stamps. Calendar time only — never hours worked — and nothing here is typed in by people.
+ * Time on page: stage cycle time from the audit log (calendar elapsed), plus active task time
+ * from work_item_session segments. Nothing here is typed in as hours worked.
  */
 
 const TIMING_ACTIONS = ["stage.advance", "stage.rework", "page.assign_role", "page.assign_owner"];
@@ -73,10 +73,13 @@ export type PageTimeline = {
 
 export type TaskTime = {
   id: string;
+  pageId: string;
   title: string;
   timing: TaskTiming;
+  estimateMinutes: number | null;
   startedAt: Date | null;
   completedAt: Date | null;
+  startedById: string | null;
   startedByName: string | null;
 };
 
@@ -113,9 +116,10 @@ export type PersonTaskTime = {
   tasksTimed: number;
   avgTaskMs: number | null;
   tasksRunning: number;
+  tasksOverEstimate: number;
 };
 
-/** Project-wide view for PMs: time per page and per person. */
+/** Project-wide view for PMs: cycle time per page/person, and active task time. */
 export async function getProjectTime(ctx: Ctx, projectId: string, now = new Date()) {
   const scoped = await projectCtx(ctx, projectId);
   assertCan(scoped, "project:manage");
@@ -179,7 +183,10 @@ export async function getProjectTime(ctx: Ctx, projectId: string, now = new Date
         TIMED_STAGES.indexOf(a.stage) - TIMED_STAGES.indexOf(b.stage),
     );
 
-  const byStarter = new Map<string, { name: string; durations: number[]; running: number }>();
+  const byStarter = new Map<
+    string,
+    { name: string; durations: number[]; running: number; over: number }
+  >();
   let doneWithoutStart = 0;
   for (const task of tasks) {
     if (task.timing.state === "finished_unknown_start") doneWithoutStart += 1;
@@ -188,9 +195,17 @@ export async function getProjectTime(ctx: Ctx, projectId: string, now = new Date
       name: task.startedByName ?? "Unknown person",
       durations: [],
       running: 0,
+      over: 0,
     };
-    if (task.timing.state === "finished") row.durations.push(task.timing.ms);
-    if (task.timing.state === "running") row.running += 1;
+    if (task.timing.state === "finished") {
+      row.durations.push(task.timing.ms);
+      if (task.timing.overEstimate) row.over += 1;
+    }
+    if (task.timing.state === "running") {
+      row.running += 1;
+      if (task.timing.overEstimate) row.over += 1;
+    }
+    if (task.timing.state === "paused" && task.timing.overEstimate) row.over += 1;
     byStarter.set(task.startedById, row);
   }
   const taskPeople: PersonTaskTime[] = [...byStarter.entries()]
@@ -200,14 +215,15 @@ export async function getProjectTime(ctx: Ctx, projectId: string, now = new Date
       tasksTimed: r.durations.length,
       avgTaskMs: average(r.durations),
       tasksRunning: r.running,
+      tasksOverEstimate: r.over,
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  return { pages: timelines, people, taskPeople, doneWithoutStart };
+  return { pages: timelines, people, taskPeople, doneWithoutStart, tasks };
 }
 
 async function loadTimelines(ctx: Ctx, projectId: string, pageIds: string[], now: Date) {
-  if (pageIds.length === 0) return { timelines: [], tasks: [] };
+  if (pageIds.length === 0) return { timelines: [] as PageTimeline[], tasks: [] as TaskTime[] };
   const org = ctx.organizationId;
   const [pages, events, items] = await Promise.all([
     db
@@ -254,12 +270,40 @@ async function loadTimelines(ctx: Ctx, projectId: string, pageIds: string[], now
         startedAt: workItem.startedAt,
         startedById: workItem.startedById,
         completedAt: workItem.completedAt,
+        estimateMinutes: workItem.estimateMinutes,
         createdAt: workItem.createdAt,
       })
       .from(workItem)
       .where(and(eq(workItem.organizationId, org), inArray(workItem.pageId, pageIds)))
       .orderBy(asc(workItem.createdAt)),
   ]);
+
+  const itemIds = items.map((i) => i.id);
+  const sessionRows =
+    itemIds.length === 0
+      ? []
+      : await db
+          .select({
+            workItemId: workItemSession.workItemId,
+            userId: workItemSession.userId,
+            startedAt: workItemSession.startedAt,
+            endedAt: workItemSession.endedAt,
+          })
+          .from(workItemSession)
+          .where(
+            and(
+              eq(workItemSession.organizationId, org),
+              inArray(workItemSession.workItemId, itemIds),
+            ),
+          )
+          .orderBy(asc(workItemSession.startedAt));
+
+  const sessionsByItem = new Map<string, { startedAt: Date; endedAt: Date | null }[]>();
+  for (const s of sessionRows) {
+    const list = sessionsByItem.get(s.workItemId) ?? [];
+    list.push({ startedAt: s.startedAt, endedAt: s.endedAt });
+    sessionsByItem.set(s.workItemId, list);
+  }
 
   const movesByPage = new Map<string, StageMove[]>();
   const changesByPage = new Map<string, Record<ResponsibleSlot, AssignmentChange[]>>();
@@ -314,13 +358,14 @@ async function loadTimelines(ctx: Ctx, projectId: string, pageIds: string[], now
   const personIds = new Set<string>();
   for (const r of raw) for (const s of r.spans) if (s.personId) personIds.add(s.personId);
   for (const i of items) if (i.startedById) personIds.add(i.startedById);
+  for (const s of sessionRows) personIds.add(s.userId);
   const names = new Map<string, string>();
   if (personIds.size > 0) {
-    const rows = await db
+    const nameRows = await db
       .select({ id: user.id, name: user.name })
       .from(user)
       .where(inArray(user.id, [...personIds]));
-    for (const u of rows) names.set(u.id, u.name);
+    for (const u of nameRows) names.set(u.id, u.name);
   }
 
   const timelines: PageTimeline[] = raw.map(({ p, spans, moves, done }) => {
@@ -347,18 +392,22 @@ async function loadTimelines(ctx: Ctx, projectId: string, pageIds: string[], now
     };
   });
 
-  const tasks = items
+  const tasks: TaskTime[] = items
     .filter((i) => !i.excluded)
-    .map((i) => ({
-      id: i.id,
-      pageId: i.pageId,
-      title: i.title,
-      timing: taskTiming(i),
-      startedAt: i.startedAt,
-      completedAt: i.completedAt,
-      startedById: i.startedById,
-      startedByName: i.startedById ? (names.get(i.startedById) ?? null) : null,
-    }));
+    .map((i) => {
+      const sessions = sessionsByItem.get(i.id) ?? [];
+      return {
+        id: i.id,
+        pageId: i.pageId,
+        title: i.title,
+        timing: taskTiming({ done: i.done, estimateMinutes: i.estimateMinutes, sessions }, now),
+        estimateMinutes: i.estimateMinutes,
+        startedAt: i.startedAt,
+        completedAt: i.completedAt,
+        startedById: i.startedById,
+        startedByName: i.startedById ? (names.get(i.startedById) ?? null) : null,
+      };
+    });
 
   return { timelines, tasks };
 }

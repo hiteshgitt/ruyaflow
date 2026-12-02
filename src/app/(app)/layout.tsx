@@ -4,6 +4,7 @@ import { Logo } from "@/components/logo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NotificationBell } from "@/features/notifications/notification-bell";
 import { NavLinks } from "@/features/shell/nav-links";
+import { RunningTaskChip } from "@/features/shell/running-task-chip";
 import { UserMenu } from "@/features/shell/user-menu";
 import { humanize } from "@/lib/display";
 import { getCtx } from "@/server/auth/session";
@@ -29,6 +30,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
           </Link>
           <NavLinks />
           <div className="ml-auto flex items-center gap-2">
+            <RunningTaskChip />
             <Suspense fallback={<Skeleton className="size-9 rounded-full" />}>
               <Notifications />
             </Suspense>

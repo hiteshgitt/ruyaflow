@@ -14,18 +14,24 @@ import {
   page,
   project,
   workItem,
+  workItemSession,
 } from "@/server/db/schema";
 import type { Stage, WorkItemType } from "@/server/db/schema/enums";
 
+export type WorkItemEvidence = WorkItemInput & {
+  id: string;
+  type: WorkItemType;
+  title: string;
+  assigneeId: string | null;
+  startedAt: Date | null;
+  startedById: string | null;
+  completedAt: Date | null;
+  estimateMinutes: number | null;
+  sessions: { startedAt: Date; endedAt: Date | null }[];
+};
+
 export type PageEvidence = GateEvidence & {
-  workItems: (WorkItemInput & {
-    id: string;
-    type: WorkItemType;
-    title: string;
-    startedAt: Date | null;
-    startedById: string | null;
-    completedAt: Date | null;
-  })[];
+  workItems: WorkItemEvidence[];
   handoffChecks: CheckInput[];
   exceptions: { gate: Stage; scope: string[]; status: string; expiresAt: Date | null }[];
 };
@@ -90,6 +96,29 @@ export async function loadEvidence(
         .where(and(org(gateException.organizationId), inArray(gateException.pageId, pageIds))),
     ]);
 
+  const itemIds = items.map((i) => i.id);
+  const sessions =
+    itemIds.length === 0
+      ? []
+      : await q
+          .select({
+            workItemId: workItemSession.workItemId,
+            startedAt: workItemSession.startedAt,
+            endedAt: workItemSession.endedAt,
+          })
+          .from(workItemSession)
+          .where(
+            and(org(workItemSession.organizationId), inArray(workItemSession.workItemId, itemIds)),
+          )
+          .orderBy(asc(workItemSession.startedAt));
+
+  const sessionsByItem = new Map<string, { startedAt: Date; endedAt: Date | null }[]>();
+  for (const s of sessions) {
+    const list = sessionsByItem.get(s.workItemId) ?? [];
+    list.push({ startedAt: s.startedAt, endedAt: s.endedAt });
+    sessionsByItem.set(s.workItemId, list);
+  }
+
   for (const p of pages) {
     const mine = <T extends { pageId: string }>(rows: T[]) => rows.filter((r) => r.pageId === p.id);
     const pageChecks = mine(checks);
@@ -112,7 +141,10 @@ export async function loadEvidence(
       qaChecks: pageChecks.filter((c) => c.kind === "qa"),
       defects: mine(defects),
       blockers: mine(blockers),
-      workItems: mine(items),
+      workItems: mine(items).map((i) => ({
+        ...i,
+        sessions: sessionsByItem.get(i.id) ?? [],
+      })),
       exceptions: mine(exceptions),
     });
   }

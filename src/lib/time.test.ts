@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  activeMs,
   average,
+  estimateWarnDelayMs,
   finishedAt,
   formatDuration,
+  formatEstimateMinutes,
   holderAt,
   reworkRounds,
   spanMs,
@@ -12,6 +15,7 @@ import {
 } from "./time";
 
 const d = (day: number, hour = 0) => new Date(Date.UTC(2026, 9, day, hour));
+const MINUTE = 60_000;
 
 describe("stage spans", () => {
   const moves: StageMove[] = [
@@ -62,22 +66,53 @@ describe("who held a slot", () => {
   });
 });
 
-describe("task timing", () => {
-  it("only reports a duration when both start and finish were recorded", () => {
-    expect(taskTiming({ startedAt: null, completedAt: null, done: false })).toEqual({
+describe("active sessions", () => {
+  it("sums closed segments and open ones to now", () => {
+    const sessions = [
+      { startedAt: d(1, 0), endedAt: d(1, 2) },
+      { startedAt: d(1, 4), endedAt: null },
+    ];
+    expect(activeMs(sessions, d(1, 5))).toBe(3 * 3_600_000);
+  });
+
+  it("task timing covers not started, running, paused, finished, unknown", () => {
+    expect(taskTiming({ done: false, estimateMinutes: null, sessions: [] })).toEqual({
       state: "not_started",
     });
-    expect(taskTiming({ startedAt: d(1), completedAt: null, done: false })).toEqual({
-      state: "running",
-      since: d(1),
-    });
-    expect(taskTiming({ startedAt: d(1), completedAt: d(1, 5), done: true })).toEqual({
-      state: "finished",
-      ms: 5 * 3_600_000,
-    });
-    expect(taskTiming({ startedAt: null, completedAt: d(1), done: true })).toEqual({
+    expect(
+      taskTiming(
+        {
+          done: false,
+          estimateMinutes: 120,
+          sessions: [{ startedAt: d(1), endedAt: null }],
+        },
+        d(1, 1),
+      ),
+    ).toMatchObject({ state: "running", ms: 3_600_000, overEstimate: false });
+    expect(
+      taskTiming({
+        done: false,
+        estimateMinutes: 60,
+        sessions: [{ startedAt: d(1), endedAt: d(1, 2) }],
+      }),
+    ).toMatchObject({ state: "paused", ms: 2 * 3_600_000, overEstimate: true });
+    expect(
+      taskTiming({
+        done: true,
+        estimateMinutes: 60,
+        sessions: [{ startedAt: d(1), endedAt: d(1, 1) }],
+      }),
+    ).toMatchObject({ state: "finished", ms: 3_600_000, overEstimate: false });
+    expect(taskTiming({ done: true, estimateMinutes: 30, sessions: [] })).toEqual({
       state: "finished_unknown_start",
     });
+  });
+
+  it("schedules the 10-min warning only while still before the threshold", () => {
+    expect(estimateWarnDelayMs(5, 0)).toBeNull();
+    expect(estimateWarnDelayMs(60, 0)).toBe(50 * MINUTE);
+    expect(estimateWarnDelayMs(60, 50 * MINUTE)).toBeNull();
+    expect(estimateWarnDelayMs(120, 30 * MINUTE)).toBe(80 * MINUTE);
   });
 });
 
@@ -88,6 +123,10 @@ describe("formatting", () => {
     expect(formatDuration(5 * 3_600_000)).toBe("5 h");
     expect(formatDuration(86_400_000)).toBe("1 day");
     expect(formatDuration(3.46 * 86_400_000)).toBe("3.5 days");
+    expect(formatEstimateMinutes(null)).toBe("No estimate");
+    expect(formatEstimateMinutes(45)).toBe("45 min");
+    expect(formatEstimateMinutes(120)).toBe("2 h");
+    expect(formatEstimateMinutes(90)).toBe("1 h 30 min");
     expect(average([])).toBeNull();
     expect(average([2, 4])).toBe(3);
   });

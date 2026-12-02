@@ -71,6 +71,13 @@
       "when": 1793285570803,
       "tag": "0009_marketing_leads",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796192964384,
+      "tag": "0010_active_task_sessions",
+      "breakpoints": true
     }
   ]
 }
