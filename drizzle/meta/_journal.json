@@ -85,6 +85,20 @@
       "when": 1796200000000,
       "tag": "0011_project_category",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796301011930,
+      "tag": "0012_session_proof",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796307186584,
+      "tag": "0013_work_timers_push",
+      "breakpoints": true
     }
   ]
 }

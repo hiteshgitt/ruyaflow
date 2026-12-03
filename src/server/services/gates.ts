@@ -1,6 +1,8 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
+import { STAGE_LABEL } from "@/lib/display";
 import { type Criterion, evaluateGate, stageIndex, uncoveredCriteria } from "@/lib/gates";
+import { STAGE_SLOT, type TimedStage } from "@/lib/time";
 import { type Ctx, assertCan } from "@/server/auth/permissions";
 import { db } from "@/server/db";
 import { page } from "@/server/db/schema";
@@ -9,6 +11,19 @@ import { projectCtx } from "./access";
 import { recordAudit } from "./audit";
 import { NotFoundError, ValidationError } from "./errors";
 import { loadEvidence } from "./evidence";
+import { notify } from "./notifications";
+import { closeOpenSessions, stageWorkLabel } from "./timers";
+
+const SLOT_FIELD = {
+  designer: "designerId",
+  developer: "developerId",
+  qa: "qaId",
+  owner: "ownerId",
+} as const;
+
+function isTimed(s: Stage): s is TimedStage {
+  return s in STAGE_SLOT;
+}
 
 export type TransitionResult =
   | { ok: true; from: Stage; to: Stage; excepted: Criterion[] }
@@ -29,7 +44,17 @@ export async function transitionPage(
 
   return db.transaction(async (tx) => {
     const [current] = await tx
-      .select({ id: page.id, projectId: page.projectId, stage: page.stage })
+      .select({
+        id: page.id,
+        projectId: page.projectId,
+        stage: page.stage,
+        key: page.key,
+        name: page.name,
+        designerId: page.designerId,
+        developerId: page.developerId,
+        qaId: page.qaId,
+        ownerId: page.ownerId,
+      })
       .from(page)
       .where(and(eq(page.id, pageId), eq(page.organizationId, ctx.organizationId)))
       .for("update");
@@ -70,6 +95,34 @@ export async function transitionPage(
       after: { stage: to, exceptedCriteria: excepted.map((c) => c.code) },
       reason,
     });
+
+    // The old stage's work is over: running stage timers on it stop.
+    const now = new Date();
+    if (isTimed(from)) await closeOpenSessions(tx, ctx, { pageId, stage: from }, "done", now);
+
+    // Tell whoever now carries the page, with a one-click "Start timer".
+    const href = `/projects/${current.projectId}?page=${pageId}`;
+    const label = `${current.key} ${current.name}`;
+    if (isTimed(to)) {
+      const holder = current[SLOT_FIELD[STAGE_SLOT[to]]];
+      await notify(tx, ctx, [holder], {
+        kind: forward ? "page.stage_ready" : "page.sent_back",
+        title: forward
+          ? `${label} is ready for ${stageWorkLabel(to).toLowerCase()}`
+          : `${label} was sent back to ${STAGE_LABEL[to].toLowerCase()}`,
+        body: forward
+          ? `Start your timer when you begin.${excepted.length ? ` Moved on with ${excepted.length} excepted gate ${excepted.length === 1 ? "check" : "checks"}.` : ""}`
+          : `Reason: ${reason ?? "—"}`,
+        href,
+        startTarget: { kind: "stage", pageId },
+      });
+    } else {
+      await notify(tx, ctx, [current.ownerId], {
+        kind: "page.done",
+        title: `${label} is done`,
+        href,
+      });
+    }
     return { ok: true as const, from, to, excepted };
   });
 }

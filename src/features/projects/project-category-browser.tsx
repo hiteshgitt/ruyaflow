@@ -15,7 +15,6 @@ import {
 import type { ProjectSummary } from "@/server/services/pages";
 
 const FILTERS = ["all", ...PROJECT_CATEGORIES] as const;
-type Filter = (typeof FILTERS)[number];
 
 const categoryParam = parseAsStringLiteral(FILTERS).withDefault("all");
 

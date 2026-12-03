@@ -38,6 +38,7 @@ import { projectCtx } from "./access";
 import { NotFoundError } from "./errors";
 import { ownerCandidates } from "./projects";
 import { assignableSlots, slotCandidates } from "./assignments";
+import { getStageWork } from "./timers";
 import { PAGE_ROLE_SLOTS, type PageRoleSlot } from "@/lib/team";
 import { type PageEvidence, loadEvidence } from "./evidence";
 
@@ -347,6 +348,8 @@ export async function getPageDetail(ctx: Ctx, pageId: string) {
         ? assignableSlots(ctx, scoped, head.projectId)
         : Promise.resolve([] as PageRoleSlot[]),
     ]);
+  // Stage work timer (design / build / testing / review) — internal only.
+  const stageWork = internal ? await getStageWork(ctx, scoped, pageId) : null;
   const row = rows[0];
   const e = evidence.get(pageId);
   if (!row || !e) throw new NotFoundError("Page");
@@ -377,6 +380,9 @@ export async function getPageDetail(ctx: Ctx, pageId: string) {
       buildUrl: e.buildUrl,
     },
     measures: measures(row.stage, e, now),
+    /** The viewer, so the panel can offer corrections on their own task sessions only. */
+    viewerId: ctx.userId,
+    stageWork,
     nextSteps: internal ? nextSteps(row.stage, e) : [],
     // Internal working evidence (defects, blockers, exceptions, checklists) stays internal.
     evidence: internal ? e : null,

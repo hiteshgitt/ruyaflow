@@ -5,6 +5,8 @@ import { CRITERIA, type CriterionCode } from "@/lib/gates";
 import { type ActionResult, parse, run, runSafe } from "@/server/action-utils";
 import { getCtx } from "@/server/auth/session";
 import {
+  ACTIVITY_SIGNALS,
+  ACTIVITY_SOURCES,
   APPROVAL_DECISIONS,
   APPROVAL_SCOPES,
   CHECK_STATUSES,
@@ -22,9 +24,10 @@ import { getPageTime } from "@/server/services/time";
 import { ValidationError } from "@/server/services/errors";
 import {
   addWorkItem as addWorkItemSvc,
+  adjustWorkItemSession as adjustWorkItemSessionSvc,
   assignWorkItem as assignWorkItemSvc,
-  getMyRunningTask as getMyRunningTaskSvc,
   pauseWorkItem as pauseWorkItemSvc,
+  recordHeartbeat as recordHeartbeatSvc,
   removeWorkItem as removeWorkItemSvc,
   setWorkItemEstimate as setWorkItemEstimateSvc,
   setWorkItemState as setWorkItemStateSvc,
@@ -239,12 +242,36 @@ export async function pauseWorkItem(itemId: string): Promise<ActionResult<null>>
   });
 }
 
-export async function loadMyRunningTask(): Promise<
-  ActionResult<Awaited<ReturnType<typeof getMyRunningTaskSvc>>>
-> {
+const heartbeatInput = z.object({
+  signal: z.enum(ACTIVITY_SIGNALS),
+  source: z.enum(ACTIVITY_SOURCES),
+});
+
+/** Proof-of-work heartbeat from the running-task chip; returns the running task (or null). */
+export async function sendHeartbeat(
+  input: z.input<typeof heartbeatInput>,
+): Promise<ActionResult<Awaited<ReturnType<typeof recordHeartbeatSvc>>>> {
   return runSafe(async () => {
     const { ctx } = await getCtx();
-    return getMyRunningTaskSvc(ctx);
+    return recordHeartbeatSvc(ctx, parse(heartbeatInput, input));
+  });
+}
+
+const sessionAdjustInput = z.object({
+  sessionId: id,
+  endedAt: z.coerce.date(),
+  reason: z.string().trim().min(1, "Say why the time is being corrected").max(500),
+});
+
+/** Correct the end of your own session, with a reason. The original end is kept. */
+export async function adjustWorkItemSession(
+  input: z.input<typeof sessionAdjustInput>,
+): Promise<ActionResult<null>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    const v = parse(sessionAdjustInput, input);
+    await adjustWorkItemSessionSvc(ctx, v.sessionId, v);
+    return null;
   });
 }
 

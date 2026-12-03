@@ -103,8 +103,23 @@ export const AI_DISPOSITIONS = ["pending", "accepted", "rejected", "ignored"] as
 export const LEAD_TEAM_SIZES = ["1-5", "6-15", "16-50", "51+"] as const;
 export type LeadTeamSize = (typeof LEAD_TEAM_SIZES)[number];
 /** Why an active work session was closed. */
-export const SESSION_END_REASONS = ["pause", "switch", "done", "reassign"] as const;
+export const SESSION_END_REASONS = ["pause", "switch", "done", "reassign", "idle"] as const;
 export type SessionEndReason = (typeof SESSION_END_REASONS)[number];
+/**
+ * Where a session's activity heartbeats came from: `system` = the browser's Idle Detection API
+ * (keyboard/mouse anywhere on the machine), `tab` = input inside a RuyaFlow tab only.
+ */
+export const ACTIVITY_SOURCES = ["tab", "system"] as const;
+export type ActivitySource = (typeof ACTIVITY_SOURCES)[number];
+/** What one heartbeat reports: input seen, idle/locked, or tab open with no input signal. */
+export const ACTIVITY_SIGNALS = ["active", "idle", "unknown"] as const;
+export type ActivitySignal = (typeof ACTIVITY_SIGNALS)[number];
+/**
+ * What a work session times: a task, a bug fix/retest, or the stage work on a page (design,
+ * build, testing, review) for whoever holds that stage's slot.
+ */
+export const SESSION_KINDS = ["task", "bug", "stage"] as const;
+export type SessionKind = (typeof SESSION_KINDS)[number];
 
 export const stageEnum = pgEnum("stage", STAGES);
 export const projectStatusEnum = pgEnum("project_status", PROJECT_STATUSES);
@@ -129,4 +144,6 @@ export const actorTypeEnum = pgEnum("actor_type", ACTOR_TYPES);
 export const aiDispositionEnum = pgEnum("ai_disposition", AI_DISPOSITIONS);
 export const leadTeamSizeEnum = pgEnum("lead_team_size", LEAD_TEAM_SIZES);
 export const sessionEndReasonEnum = pgEnum("session_end_reason", SESSION_END_REASONS);
+export const activitySourceEnum = pgEnum("activity_source", ACTIVITY_SOURCES);
+export const sessionKindEnum = pgEnum("session_kind", SESSION_KINDS);
 export type WorkItemType = (typeof WORK_ITEM_TYPES)[number];

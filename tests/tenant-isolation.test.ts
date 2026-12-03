@@ -46,6 +46,17 @@ import { clearKickoff, getKickoff, recordKickoff } from "@/server/services/proje
 import { setTeamLead } from "@/server/services/team";
 import { getPageTime, getProjectTime } from "@/server/services/time";
 import {
+  hasPushSubscription,
+  removePushSubscription,
+  savePushSubscription,
+} from "@/server/services/push";
+import {
+  addMissedTime,
+  listMyWork,
+  startFromNotification,
+  startTimer,
+} from "@/server/services/timers";
+import {
   addWorkItem,
   getMyRunningTask,
   pauseWorkItem,
@@ -304,3 +315,47 @@ async function makeProjectMember(ctx: Ctx, projectId: string) {
     role: ctx.role,
   });
 }
+
+describe("tenant isolation: work timers and desktop push", () => {
+  it("can't time, add missed time, or start from notices in another org", async () => {
+    const p = await makeProject(b.organizationId);
+    const pg = await makePage(b.organizationId, p.id, {
+      stage: "development",
+      developerId: b.userId,
+    });
+    await expect(startTimer(a, { kind: "stage", pageId: pg.id })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(
+      addMissedTime(
+        a,
+        { kind: "stage", pageId: pg.id },
+        {
+          startedAt: new Date(Date.now() - 3_600_000),
+          endedAt: new Date(Date.now() - 1_800_000),
+          reason: "x",
+        },
+      ),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    const [n] = await db
+      .insert(notification)
+      .values({
+        organizationId: b.organizationId,
+        userId: b.userId,
+        kind: "page.assigned",
+        title: "t",
+        startTarget: { kind: "stage", pageId: pg.id },
+      })
+      .returning();
+    await expect(startFromNotification(a, n?.id ?? "")).rejects.toBeInstanceOf(NotFoundError);
+    expect((await listMyWork(a)).some((w) => w.pageId === pg.id)).toBe(false);
+  });
+
+  it("push subscriptions are per org and user", async () => {
+    const endpoint = `https://push.example/${b.userId}/iso`;
+    await savePushSubscription(b, { endpoint, keys: { p256dh: "p", auth: "x" } });
+    expect(await hasPushSubscription(a)).toBe(false);
+    await removePushSubscription(a, endpoint);
+    expect(await hasPushSubscription(b)).toBe(true);
+  });
+});

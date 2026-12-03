@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { StatusChip } from "@/components/status-chip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { STAGE_LABEL } from "@/lib/display";
-import { TIMED_STAGES, formatDuration } from "@/lib/time";
+import { TIMED_STAGES, formatActive, formatDuration } from "@/lib/time";
 import { can } from "@/server/auth/permissions";
 import { getCtx } from "@/server/auth/session";
 import { projectCtx } from "@/server/services/access";
@@ -203,11 +203,20 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
 
       <section aria-labelledby="by-task" className="mt-8">
         <h2 id="by-task" className="mb-1 text-base font-bold">
-          Active time (development tasks)
+          Active time (tasks, bugs and page work)
         </h2>
-        <p className="mb-2 text-sm text-ink-muted">
-          Sum of Start/Pause sessions per person. Over estimate means active time exceeded the
-          commitment label — that is expected and visible, not blocked.
+        <p className="mb-2 max-w-3xl text-sm text-ink-muted">
+          Everyone times their own work: developers their tasks and bug fixes, QA their testing and
+          retests, designers their design work, owners their review. Each Start/Pause session is
+          credited to the person who ran it.{" "}
+          <strong className="font-semibold text-ink">Clocked</strong> is Start to Pause.{" "}
+          <strong className="font-semibold text-ink">Verified</strong> is the part backed by a
+          once-a-minute activity check (keyboard or mouse on the computer when activity check is on,
+          otherwise input in a RuyaFlow tab).{" "}
+          <strong className="font-semibold text-ink">No activity data</strong> means the session
+          sent no checks at all, so it is unknown rather than unverified. A timer with no activity
+          for 15 minutes stops at the last activity. Corrections and time added by hand need a
+          reason, are flagged, and added time never counts as verified.
           {doneWithoutStart > 0 &&
             ` ${doneWithoutStart} finished ${doneWithoutStart === 1 ? "task was" : "tasks were"} ticked without any session, so ${doneWithoutStart === 1 ? "its" : "their"} active time is unknown and left out.`}
         </p>
@@ -215,28 +224,32 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
           <table className="w-full text-[13px]">
             <thead className="bg-surface-muted">
               <tr>
-                <th scope="col" className={th}>
-                  Person
-                </th>
-                <th scope="col" className={th}>
-                  Tasks timed
-                </th>
-                <th scope="col" className={th}>
-                  Avg per task
-                </th>
-                <th scope="col" className={th}>
-                  Running now
-                </th>
-                <th scope="col" className={th}>
-                  Over estimate
-                </th>
+                {[
+                  "Person",
+                  "Items",
+                  "Sessions",
+                  "Clocked",
+                  "Tasks · Bugs · Page work",
+                  "Verified",
+                  "Unverified",
+                  "No activity data",
+                  "Stopped: no activity",
+                  "Adjusted",
+                  "Added manually",
+                  "Running now",
+                  "Over estimate",
+                ].map((h) => (
+                  <th key={h} scope="col" className={th}>
+                    {h}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {taskPeople.length === 0 && (
                 <tr>
-                  <td colSpan={5} className={`${td} text-ink-muted`}>
-                    No tasks have been started yet.
+                  <td colSpan={13} className={`${td} text-ink-muted`}>
+                    No timers have been started yet.
                   </td>
                 </tr>
               )}
@@ -245,8 +258,26 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
                   <th scope="row" className={`${td} text-left font-semibold`}>
                     {r.name}
                   </th>
-                  <td className={td}>{r.tasksTimed}</td>
-                  <td className={td}>{formatDuration(r.avgTaskMs)}</td>
+                  <td className={td}>{r.tasksWorked}</td>
+                  <td className={td}>{r.sessions}</td>
+                  <td className={td}>{formatActive(r.clockedMs)}</td>
+                  <td className={`${td} whitespace-nowrap`}>
+                    {orDash(r.byKind.task)} · {orDash(r.byKind.bug)} · {orDash(r.byKind.stage)}
+                  </td>
+                  <td className={td}>
+                    {formatActive(r.verifiedMs)}
+                    {r.clockedMs - r.noDataMs > 0 && (
+                      <span className="ml-1 text-ink-muted">
+                        ({Math.round((r.verifiedMs / (r.clockedMs - r.noDataMs)) * 100)}% of
+                        checked)
+                      </span>
+                    )}
+                  </td>
+                  <td className={td}>{r.unverifiedMs > 0 ? formatActive(r.unverifiedMs) : "—"}</td>
+                  <td className={td}>{r.noDataMs > 0 ? formatActive(r.noDataMs) : "—"}</td>
+                  <td className={td}>{r.idleStops}</td>
+                  <td className={td}>{r.adjustedSessions}</td>
+                  <td className={td}>{r.manualSessions}</td>
                   <td className={td}>{r.tasksRunning}</td>
                   <td className={td}>{r.tasksOverEstimate}</td>
                 </tr>
@@ -257,4 +288,9 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
       </section>
     </>
   );
+}
+
+/** Zero shows as a dash, not "Under 1 min". */
+function orDash(ms: number) {
+  return ms > 0 ? formatActive(ms) : "—";
 }

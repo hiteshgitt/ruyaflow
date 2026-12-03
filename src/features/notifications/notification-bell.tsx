@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell } from "lucide-react";
+import { Bell, Play } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { relativeTime } from "@/lib/display";
 import type { MyNotifications } from "@/server/services/notifications";
+import { TASK_CHANGED_EVENT } from "@/features/shell/running-task-chip";
+import { startFromNotice } from "@/features/timer/actions";
+import {
+  desktopAlertState,
+  disableDesktopAlerts,
+  enableDesktopAlerts,
+  registerServiceWorker,
+} from "@/features/timer/push-client";
 import { loadNotifications, markRead } from "./actions";
 
 const POLL_MS = 60_000;
@@ -21,6 +29,13 @@ const POLL_MS = 60_000;
 export function NotificationBell({ initial }: { initial: MyNotifications }) {
   const [data, setData] = useState(initial);
   const [, startTransition] = useTransition();
+  const [alerts, setAlerts] = useState<"unsupported" | "blocked" | "on" | "off">("unsupported");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    void registerServiceWorker();
+    void desktopAlertState().then(setAlerts);
+  }, []);
 
   const refresh = useCallback(() => {
     startTransition(async () => {
@@ -81,29 +96,82 @@ export function NotificationBell({ initial }: { initial: MyNotifications }) {
         <DropdownMenuSeparator />
         {data.rows.length === 0 ? (
           <p className="px-3 py-6 text-center text-sm text-ink-muted">
-            Nothing yet. Bug updates for you show up here.
+            Nothing yet. Work handed to you and bug updates show up here.
           </p>
         ) : (
           <div className="max-h-96 overflow-y-auto">
             {data.rows.map((n) => (
-              <DropdownMenuItem key={n.id} asChild className="items-start">
-                <Link href={n.href ?? "#"} onClick={() => !n.readAt && open([n.id])}>
-                  <span
-                    aria-hidden
-                    className={`mt-1.5 size-2 shrink-0 rounded-full ${n.readAt ? "bg-transparent" : "bg-brand-blue"}`}
-                  />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className={`text-sm ${n.readAt ? "font-medium" : "font-semibold"}`}>
-                      {n.title}
-                      {!n.readAt && <span className="sr-only"> (unread)</span>}
+              <div key={n.id}>
+                <DropdownMenuItem asChild className="items-start">
+                  <Link href={n.href ?? "#"} onClick={() => !n.readAt && open([n.id])}>
+                    <span
+                      aria-hidden
+                      className={`mt-1.5 size-2 shrink-0 rounded-full ${n.readAt ? "bg-transparent" : "bg-brand-blue"}`}
+                    />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className={`text-sm ${n.readAt ? "font-medium" : "font-semibold"}`}>
+                        {n.title}
+                        {!n.readAt && <span className="sr-only"> (unread)</span>}
+                      </span>
+                      {n.body && <span className="truncate text-xs text-ink-muted">{n.body}</span>}
+                      <span className="text-xs text-ink-muted">{relativeTime(n.createdAt)}</span>
                     </span>
-                    {n.body && <span className="truncate text-xs text-ink-muted">{n.body}</span>}
-                    <span className="text-xs text-ink-muted">{relativeTime(n.createdAt)}</span>
-                  </span>
-                </Link>
-              </DropdownMenuItem>
+                  </Link>
+                </DropdownMenuItem>
+                {n.startTarget && (
+                  <DropdownMenuItem
+                    className="ml-5 w-fit gap-1.5 rounded-full text-xs font-semibold text-brand-blue"
+                    onSelect={() =>
+                      startTransition(async () => {
+                        const r = await startFromNotice(n.id);
+                        setNotice(r.ok ? "Timer started." : r.error);
+                        window.dispatchEvent(new Event(TASK_CHANGED_EVENT));
+                        const fresh = await loadNotifications();
+                        if (fresh.ok) setData(fresh.data);
+                      })
+                    }
+                  >
+                    <Play aria-hidden className="size-3" />
+                    Start timer<span className="sr-only"> for: {n.title}</span>
+                  </DropdownMenuItem>
+                )}
+              </div>
             ))}
           </div>
+        )}
+        {notice && (
+          <p role="status" className="px-3 py-1.5 text-xs font-semibold text-ink-muted">
+            {notice}
+          </p>
+        )}
+        {alerts !== "unsupported" && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="text-xs"
+              disabled={alerts === "blocked"}
+              onSelect={(ev) => {
+                ev.preventDefault();
+                startTransition(async () => {
+                  if (alerts === "on") {
+                    await disableDesktopAlerts();
+                    setAlerts("off");
+                    setNotice("Desktop alerts are off for this browser.");
+                    return;
+                  }
+                  const err = await enableDesktopAlerts();
+                  setNotice(err ?? "Desktop alerts are on — you'll get them with RuyaFlow closed.");
+                  setAlerts(await desktopAlertState());
+                });
+              }}
+            >
+              {alerts === "on"
+                ? "Desktop alerts: on · turn off"
+                : alerts === "blocked"
+                  ? "Desktop alerts blocked in browser settings"
+                  : "Turn on desktop alerts"}
+            </DropdownMenuItem>
+          </>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

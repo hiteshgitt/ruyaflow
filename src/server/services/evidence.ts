@@ -14,9 +14,32 @@ import {
   page,
   project,
   workItem,
+  user,
   workItemSession,
 } from "@/server/db/schema";
-import type { Stage, WorkItemType } from "@/server/db/schema/enums";
+import type {
+  ActivitySource,
+  SessionEndReason,
+  Stage,
+  WorkItemType,
+} from "@/server/db/schema/enums";
+
+/** One Start→Pause stretch with its proof-of-work counters. */
+export type SessionEvidence = {
+  id: string;
+  userId: string;
+  userName: string | null;
+  startedAt: Date;
+  endedAt: Date | null;
+  endReason: SessionEndReason | null;
+  heartbeatCount: number;
+  verifiedMs: number;
+  activitySource: ActivitySource | null;
+  originalEndedAt: Date | null;
+  adjustedAt: Date | null;
+  adjustReason: string | null;
+  manual: boolean;
+};
 
 export type WorkItemEvidence = WorkItemInput & {
   id: string;
@@ -27,7 +50,7 @@ export type WorkItemEvidence = WorkItemInput & {
   startedById: string | null;
   completedAt: Date | null;
   estimateMinutes: number | null;
-  sessions: { startedAt: Date; endedAt: Date | null }[];
+  sessions: SessionEvidence[];
 };
 
 export type PageEvidence = GateEvidence & {
@@ -103,20 +126,33 @@ export async function loadEvidence(
       : await q
           .select({
             workItemId: workItemSession.workItemId,
+            id: workItemSession.id,
+            userId: workItemSession.userId,
+            userName: user.name,
             startedAt: workItemSession.startedAt,
             endedAt: workItemSession.endedAt,
+            endReason: workItemSession.endReason,
+            heartbeatCount: workItemSession.heartbeatCount,
+            verifiedMs: workItemSession.verifiedMs,
+            activitySource: workItemSession.activitySource,
+            originalEndedAt: workItemSession.originalEndedAt,
+            adjustedAt: workItemSession.adjustedAt,
+            adjustReason: workItemSession.adjustReason,
+            manual: workItemSession.manual,
           })
           .from(workItemSession)
+          .leftJoin(user, eq(user.id, workItemSession.userId))
           .where(
             and(org(workItemSession.organizationId), inArray(workItemSession.workItemId, itemIds)),
           )
           .orderBy(asc(workItemSession.startedAt));
 
-  const sessionsByItem = new Map<string, { startedAt: Date; endedAt: Date | null }[]>();
-  for (const s of sessions) {
-    const list = sessionsByItem.get(s.workItemId) ?? [];
-    list.push({ startedAt: s.startedAt, endedAt: s.endedAt });
-    sessionsByItem.set(s.workItemId, list);
+  const sessionsByItem = new Map<string, SessionEvidence[]>();
+  for (const { workItemId, ...s } of sessions) {
+    if (!workItemId) continue;
+    const list = sessionsByItem.get(workItemId) ?? [];
+    list.push(s);
+    sessionsByItem.set(workItemId, list);
   }
 
   for (const p of pages) {

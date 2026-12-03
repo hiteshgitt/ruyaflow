@@ -2,13 +2,16 @@ import "server-only";
 import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { Ctx } from "@/server/auth/permissions";
 import { type Tx, db } from "@/server/db";
-import { notification } from "@/server/db/schema";
+import { type TimerTargetJson, notification } from "@/server/db/schema";
+import { queuePush } from "@/server/jobs/boss";
 
 export type NotifyInput = {
   kind: string;
   title: string;
   body?: string | null;
   href?: string | null;
+  /** Work this notice hands over: the bell and the desktop alert offer "Start timer". */
+  startTarget?: TimerTargetJson | null;
 };
 
 /**
@@ -23,16 +26,22 @@ export async function notify(
 ) {
   const ids = [...new Set(recipients.filter((r): r is string => !!r && r !== ctx.userId))];
   if (ids.length === 0) return;
-  await tx.insert(notification).values(
-    ids.map((userId) => ({
-      organizationId: ctx.organizationId,
-      userId,
-      kind: n.kind,
-      title: n.title,
-      body: n.body ?? null,
-      href: n.href ?? null,
-    })),
-  );
+  const rows = await tx
+    .insert(notification)
+    .values(
+      ids.map((userId) => ({
+        organizationId: ctx.organizationId,
+        userId,
+        kind: n.kind,
+        title: n.title,
+        body: n.body ?? null,
+        href: n.href ?? null,
+        startTarget: n.startTarget ?? null,
+      })),
+    )
+    .returning({ id: notification.id });
+  // Desktop push goes out after commit; the job skips notices whose transaction rolled back.
+  await queuePush(rows.map((r) => r.id));
 }
 
 const mine = (ctx: Ctx) =>
@@ -47,6 +56,7 @@ export async function listMyNotifications(ctx: Ctx, limit = 30) {
         title: notification.title,
         body: notification.body,
         href: notification.href,
+        startTarget: notification.startTarget,
         readAt: notification.readAt,
         createdAt: notification.createdAt,
       })

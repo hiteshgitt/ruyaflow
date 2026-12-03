@@ -1,6 +1,9 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
+  bigint,
   boolean,
+  check,
   date,
   index,
   integer,
@@ -13,6 +16,7 @@ import {
 import { id, organizationId, timestamps } from "./_columns";
 import { user } from "./auth";
 import {
+  activitySourceEnum,
   approvalDecisionEnum,
   approvalScopeEnum,
   artifactKindEnum,
@@ -30,6 +34,7 @@ import {
   projectStatusEnum,
   seoOwnerEnum,
   sessionEndReasonEnum,
+  sessionKindEnum,
   stageEnum,
   visibilityEnum,
   workItemTypeEnum,
@@ -158,27 +163,63 @@ export const workItem = pgTable(
 /**
  * Active work segments on a task. Duration = sum of closed segments + open segment to now.
  * At most one open session per user (and per task) — starting another auto-pauses the open one.
+ *
+ * Proof of work: while a session runs, the browser sends a heartbeat about once a minute.
+ * `verifiedMs` only grows by short gaps that end in an "active" heartbeat, so clocked time
+ * (start → end) and verified time stay separate. A session with no heartbeat for
+ * IDLE_STOP_MS is closed at `lastAliveAt` (end reason `idle`). A person may correct their
+ * own end time with a reason: the original is kept and the session is shown as adjusted.
  */
 export const workItemSession = pgTable(
   "work_item_session",
   {
     id: id(),
     organizationId: organizationId(),
-    workItemId: text()
+    /** Every session belongs to a page, whatever it times. */
+    pageId: text()
       .notNull()
-      .references(() => workItem.id, { onDelete: "cascade" }),
+      .references(() => page.id, { onDelete: "cascade" }),
+    kind: sessionKindEnum().notNull().default("task"),
+    /** Set when kind = task. */
+    workItemId: text().references(() => workItem.id, { onDelete: "cascade" }),
+    /** Set when kind = bug. */
+    defectId: text().references((): AnyPgColumn => defect.id, { onDelete: "cascade" }),
+    /** Set when kind = stage: the stage being worked (design, development, qa, review). */
+    stage: stageEnum(),
     userId: text()
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
+    /** Added after the fact with a reason ("forgot to start"). Never counts as verified. */
+    manual: boolean().notNull().default(false),
     startedAt: timestamp({ withTimezone: true }).notNull(),
     endedAt: timestamp({ withTimezone: true }),
     endReason: sessionEndReasonEnum(),
+    /** Last heartbeat of any kind (active, idle or unknown). */
+    lastHeartbeatAt: timestamp({ withTimezone: true }),
+    /** Last heartbeat that was not "idle" — the latest moment the person was there. */
+    lastAliveAt: timestamp({ withTimezone: true }),
+    heartbeatCount: integer().notNull().default(0),
+    /** Milliseconds backed by "active" heartbeats; never more than clocked time. */
+    verifiedMs: bigint({ mode: "number" }).notNull().default(0),
+    /** Best activity source seen: system idle detection beats tab-only. Null = no heartbeat. */
+    activitySource: activitySourceEnum(),
+    /** Set on the first correction; the clock's own end time before anyone edited it. */
+    originalEndedAt: timestamp({ withTimezone: true }),
+    adjustedAt: timestamp({ withTimezone: true }),
+    adjustedById: userRef(),
+    adjustReason: text(),
     ...timestamps,
   },
   (t) => [
     index().on(t.organizationId),
     index().on(t.workItemId),
+    index().on(t.defectId),
+    index().on(t.pageId),
     index().on(t.userId),
+    check(
+      "work_item_session_target",
+      sql`(${t.kind} = 'task' and ${t.workItemId} is not null) or (${t.kind} = 'bug' and ${t.defectId} is not null) or (${t.kind} = 'stage' and ${t.stage} is not null)`,
+    ),
     uniqueIndex("work_item_session_one_open_per_user")
       .on(t.organizationId, t.userId)
       .where(sql`${t.endedAt} is null`),
@@ -393,10 +434,42 @@ export const notification = pgTable(
     title: text().notNull(),
     body: text(),
     href: text(),
+    /** Work this notice hands over, so the bell and the desktop alert can offer "Start timer". */
+    startTarget: jsonb().$type<TimerTargetJson>(),
     readAt: timestamp({ withTimezone: true }),
+    /** When the desktop push was attempted (null = not yet / no subscription). */
+    pushedAt: timestamp({ withTimezone: true }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index().on(t.organizationId, t.userId, t.readAt)],
+);
+
+/** Stored shape of a timer target on a notification. */
+export type TimerTargetJson =
+  | { kind: "task"; workItemId: string }
+  | { kind: "bug"; defectId: string }
+  | { kind: "stage"; pageId: string };
+
+/**
+ * A browser's Web Push subscription, so notices reach the desktop with RuyaFlow closed.
+ * One row per browser endpoint; dead endpoints (404/410) are deleted on send.
+ */
+export const pushSubscription = pgTable(
+  "push_subscription",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    endpoint: text().notNull(),
+    p256dh: text().notNull(),
+    auth: text().notNull(),
+    userAgent: text(),
+    lastSuccessAt: timestamp({ withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [index().on(t.organizationId, t.userId), uniqueIndex().on(t.endpoint)],
 );
 
 export const approval = pgTable(

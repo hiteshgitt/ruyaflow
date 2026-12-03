@@ -1,127 +1,522 @@
 "use client";
 
+import { ChevronDown, PictureInPicture2 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
-import { loadMyRunningTask, pauseWorkItem } from "@/features/register/actions";
-import { formatDuration, formatEstimateMinutes } from "@/lib/time";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { sendHeartbeat } from "@/features/register/actions";
+import { loadMyWork, pauseWork, startWork } from "@/features/timer/actions";
+import { showLocalNotice } from "@/features/timer/push-client";
+import {
+  HEARTBEAT_INTERVAL_MS,
+  IDLE_DETECT_THRESHOLD_MS,
+  formatActive,
+  formatEstimateMinutes,
+} from "@/lib/time";
+import { cn } from "@/lib/utils";
+import type { ActivitySignal, ActivitySource } from "@/server/db/schema/enums";
+import type { MyWorkItem, RunningTask as ServerRunningTask } from "@/server/services/timers";
 
-type RunningTask = {
-  workItemId: string;
-  title: string;
-  estimateMinutes: number | null;
-  pageId: string;
-  pageKey: string;
-  pageName: string;
-  projectId: string;
+type RunningTask = Omit<ServerRunningTask, "runningSince" | "lastSignOfLife"> & {
   runningSince: Date;
-  activeMs: number;
 };
 
-const POLL_MS = 15_000;
+/** Fired after Start / Pause anywhere in the app so the chip updates without waiting a minute. */
+export const TASK_CHANGED_EVENT = "ruyaflow:task-changed";
+
+/** Remind after this long of activity with nothing running, and not more often than every 30 min. */
+const NUDGE_AFTER_MS = 10 * 60_000;
+const NUDGE_EVERY_MS = 30 * 60_000;
+
+/** Minimal Idle Detection API types (Chromium only; not in lib.dom yet). */
+type IdleDetectorLike = EventTarget & {
+  userState: "active" | "idle" | null;
+  screenState: "locked" | "unlocked" | null;
+  start(opts: { threshold: number; signal?: AbortSignal }): Promise<void>;
+};
+type IdleDetectorCtor = {
+  new (): IdleDetectorLike;
+  requestPermission(): Promise<"granted" | "denied">;
+};
+function idleDetectorApi(): IdleDetectorCtor | null {
+  const api = (globalThis as { IdleDetector?: IdleDetectorCtor }).IdleDetector;
+  return typeof api === "function" ? api : null;
+}
+
+/** Document Picture-in-Picture (Chromium 116+): an always-on-top mini window. */
+type PipApi = { requestWindow(opts: { width: number; height: number }): Promise<Window> };
+function pipApi(): PipApi | null {
+  return (globalThis as { documentPictureInPicture?: PipApi }).documentPictureInPicture ?? null;
+}
+
+/** system = machine-wide idle detection on; prompt = available, not yet allowed; tab = tab input only. */
+type CheckMode = "system" | "prompt" | "tab";
+
+/** "1:05:09" — a ticking clock for the floating window. */
+function clock(ms: number) {
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+}
+
+const KIND_LABEL: Record<MyWorkItem["kind"], string> = {
+  stage: "Page work",
+  bug: "Bug",
+  task: "Task",
+};
 
 /**
- * Sticky header chip: shows the caller's running task, Pause / Open, and prefixes the tab
- * title. Requests Notification permission once so in-app estimate warnings can also use the
- * browser banner when the tab is backgrounded.
+ * Sticky header timer. Shows what's running (task, bug or stage work) with Pause / Switch /
+ * Open, or — when nothing runs — a "Start…" list of the caller's work. While a timer runs it
+ * sends a proof-of-work heartbeat every minute; it also puts the clock in the tab title,
+ * turns the tab icon green, can pop out a floating always-on-top timer, and reminds the person
+ * when they've been active for a while with nothing running.
  */
 export function RunningTaskChip() {
   const [task, setTask] = useState<RunningTask | null>(null);
-  const [displayMs, setDisplayMs] = useState(0);
+  const [base, setBase] = useState<{ ms: number; at: number }>({ ms: 0, at: 0 });
+  const [now, setNow] = useState(0);
+  const [work, setWork] = useState<MyWorkItem[]>([]);
+  const [mode, setMode] = useState<CheckMode>("tab");
+  const [nudging, setNudging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pip, setPip] = useState<Window | null>(null);
   const [pending, start] = useTransition();
+  const detector = useRef<IdleDetectorLike | null>(null);
+  const lastInputAt = useRef(0);
+  const idleSince = useRef<number | null>(null);
+  const lastNudge = useRef(0);
+  const hasTask = useRef(false);
 
-  const refresh = useCallback(() => {
+  const signal = useCallback((): { signal: ActivitySignal; source: ActivitySource } => {
+    const d = detector.current;
+    if (d) {
+      const active = d.userState === "active" && d.screenState !== "locked";
+      return { signal: active ? "active" : "idle", source: "system" };
+    }
+    const recent = Date.now() - lastInputAt.current <= IDLE_DETECT_THRESHOLD_MS;
+    const visible = document.visibilityState === "visible";
+    return { signal: recent && visible ? "active" : "unknown", source: "tab" };
+  }, []);
+
+  const refreshWork = useCallback(async () => {
+    const r = await loadMyWork();
+    if (r.ok) setWork(r.data);
+  }, []);
+
+  const apply = useCallback((data: ServerRunningTask | null) => {
+    if (!data) {
+      setTask(null);
+      hasTask.current = false;
+      return;
+    }
+    setTask({ ...data, runningSince: new Date(data.runningSince) });
+    setBase({ ms: data.activeMs, at: Date.now() });
+    hasTask.current = true;
+    idleSince.current = null;
+    setNudging(false);
+  }, []);
+
+  const beat = useCallback(() => {
     start(async () => {
       try {
-        const r = await loadMyRunningTask();
+        const s = signal();
+        const r = await sendHeartbeat(s);
         if (!r.ok) return;
-        if (!r.data) {
-          setTask(null);
-          setDisplayMs(0);
-          return;
+        apply(r.data);
+        // "Forgot to start": active for a while, work assigned, nothing running.
+        if (!r.data && s.signal === "active") {
+          const t = Date.now();
+          idleSince.current ??= t;
+          if (t - idleSince.current >= NUDGE_AFTER_MS && t - lastNudge.current >= NUDGE_EVERY_MS) {
+            const list = await loadMyWork();
+            if (list.ok && list.data.length > 0) {
+              setWork(list.data);
+              lastNudge.current = t;
+              setNudging(true);
+              void showLocalNotice(
+                "No timer running",
+                `You've been working ${Math.round((t - idleSince.current) / 60_000)} min without a timer. Start one for ${list.data[0]?.title ?? "your work"}?`,
+              );
+            }
+          }
+        } else if (!r.data) {
+          idleSince.current = null;
         }
-        const next = {
-          ...r.data,
-          runningSince: new Date(r.data.runningSince),
-        };
-        setTask(next);
-        setDisplayMs(next.activeMs);
       } catch {
         // After a deploy, an old tab can hit a missing Server Action — don't break navigation.
       }
     });
+  }, [signal, apply]);
+
+  // Heartbeat loop. Background tabs are throttled to about one timer a minute, which the
+  // server allows for (HEARTBEAT_MAX_GAP_MS), so this keeps running when the tab is hidden.
+  useEffect(() => {
+    beat();
+    const first = setTimeout(() => void refreshWork(), 0);
+    const t = setInterval(beat, HEARTBEAT_INTERVAL_MS);
+    const changed = () => {
+      beat();
+      void refreshWork();
+    };
+    window.addEventListener("focus", beat);
+    window.addEventListener(TASK_CHANGED_EVENT, changed);
+    return () => {
+      clearTimeout(first);
+      clearInterval(t);
+      window.removeEventListener("focus", beat);
+      window.removeEventListener(TASK_CHANGED_EVENT, changed);
+    };
+  }, [beat, refreshWork]);
+
+  // One-second tick for the clocks (cheap; only text changes).
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
   }, []);
 
+  // Tab-level input, used when machine-wide idle detection isn't available or allowed.
   useEffect(() => {
-    refresh();
-    const t = setInterval(() => {
-      if (document.visibilityState === "visible") refresh();
-    }, POLL_MS);
-    const onFocus = () => refresh();
-    window.addEventListener("focus", onFocus);
-    return () => {
-      clearInterval(t);
-      window.removeEventListener("focus", onFocus);
+    const mark = () => {
+      lastInputAt.current = Date.now();
     };
-  }, [refresh]);
+    const events = ["pointerdown", "pointermove", "keydown", "wheel", "scroll"] as const;
+    for (const e of events) window.addEventListener(e, mark, { passive: true });
+    return () => {
+      for (const e of events) window.removeEventListener(e, mark);
+    };
+  }, []);
 
+  const startDetector = useCallback(async () => {
+    const Api = idleDetectorApi();
+    if (!Api || detector.current) return;
+    try {
+      const d = new Api();
+      await d.start({ threshold: IDLE_DETECT_THRESHOLD_MS });
+      detector.current = d;
+      setMode("system");
+    } catch {
+      setMode("tab");
+    }
+  }, []);
+
+  // Use idle detection silently if already allowed; otherwise offer a button (needs a click).
+  useEffect(() => {
+    if (!idleDetectorApi() || !navigator.permissions) return;
+    let live = true;
+    navigator.permissions
+      .query({ name: "idle-detection" as PermissionName })
+      .then((p) => {
+        if (!live) return;
+        if (p.state === "granted") void startDetector();
+        else if (p.state === "prompt") setMode("prompt");
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [startDetector]);
+
+  const elapsed = task ? base.ms + Math.max(0, (now || base.at) - base.at) : 0;
+  const minuteKey = Math.floor(elapsed / 60_000);
+
+  // Clock in the tab title, so it's visible from any other tab.
   useEffect(() => {
     if (!task) return;
-    const started = Date.now();
-    const base = task.activeMs;
-    const id = setInterval(() => {
-      setDisplayMs(base + Math.max(0, Date.now() - started));
-    }, 30_000);
-    return () => clearInterval(id);
-  }, [task]);
-
-  useEffect(() => {
-    if (!task) return;
-    const short = task.title.length > 32 ? `${task.title.slice(0, 30)}…` : task.title;
+    const short = task.title.length > 28 ? `${task.title.slice(0, 26)}…` : task.title;
+    const h = Math.floor(minuteKey / 60);
+    const m = String(minuteKey % 60).padStart(2, "0");
     const previous = document.title;
-    document.title = `▶ ${short} · RuyaFlow`;
+    document.title = `▶ ${h}:${m} ${short} · RuyaFlow`;
     return () => {
       document.title = previous.startsWith("▶ ") ? "RuyaFlow" : previous;
     };
-  }, [task]);
+  }, [task, minuteKey]);
+
+  // Tab icon: green play dot while a timer runs, orange dot while reminding.
+  useEffect(() => {
+    const state = task ? "running" : nudging ? "nudge" : null;
+    if (!state) return;
+    const link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
+    if (!link) return;
+    const original = link.href;
+    const css = getComputedStyle(document.documentElement);
+    const fill =
+      css.getPropertyValue(state === "running" ? "--brand-green" : "--brand-orange").trim() ||
+      "currentColor";
+    const ink = css.getPropertyValue("--ink").trim() || "black";
+    const svg =
+      state === "running"
+        ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="${fill}"/><path d="M12 9l11 7-11 7z" fill="${ink}"/></svg>`
+        : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="${fill}"/><rect x="14" y="7" width="4" height="12" rx="2" fill="${ink}"/><circle cx="16" cy="24" r="2.4" fill="${ink}"/></svg>`;
+    link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    return () => {
+      link.href = original;
+    };
+  }, [task, nudging]);
 
   useEffect(() => {
     if (!task || typeof Notification === "undefined") return;
     if (Notification.permission === "default") void Notification.requestPermission();
   }, [task]);
 
-  if (!task) return null;
+  const run = (fn: () => Promise<{ ok: boolean; error?: string }>) =>
+    start(async () => {
+      setError(null);
+      const r = await fn();
+      if (!r.ok) setError(r.error ?? "Something went wrong.");
+      window.dispatchEvent(new Event(TASK_CHANGED_EVENT));
+    });
+
+  const pause = () => run(() => pauseWork());
+  const startOn = (w: MyWorkItem) => run(() => startWork(w.target));
+
+  const openFloating = async () => {
+    const api = pipApi();
+    if (!api || pip) return;
+    try {
+      const win = await api.requestWindow({ width: 340, height: 220 });
+      // Carry the app's styles and theme into the floating window.
+      for (const sheet of Array.from(document.styleSheets)) {
+        try {
+          const style = win.document.createElement("style");
+          style.textContent = Array.from(sheet.cssRules)
+            .map((r) => r.cssText)
+            .join("\n");
+          win.document.head.appendChild(style);
+        } catch {
+          if (sheet.href) {
+            const link = win.document.createElement("link");
+            link.rel = "stylesheet";
+            link.href = sheet.href;
+            win.document.head.appendChild(link);
+          }
+        }
+      }
+      win.document.documentElement.className = document.documentElement.className;
+      win.document.body.className = `${document.body.className} bg-canvas text-ink`;
+      win.document.title = "RuyaFlow timer";
+      win.addEventListener("pagehide", () => setPip(null));
+      setPip(win);
+    } catch {
+      setError("Couldn't open the floating timer in this browser.");
+    }
+  };
+
+  const others = task
+    ? work.filter((w) => JSON.stringify(w.target) !== JSON.stringify(task.target))
+    : work;
+
+  const workMenu = (label: string) => (
+    <DropdownMenu onOpenChange={(o) => o && void refreshWork()}>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="sm" className="h-7 shrink-0 gap-1 px-2">
+          {label}
+          <ChevronDown aria-hidden className="size-3" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-80">
+        <DropdownMenuLabel>{task ? "Switch to" : "Start a timer on"}</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {others.length === 0 ? (
+          <p className="px-3 py-4 text-center text-xs text-ink-muted">
+            Nothing else is assigned to you right now.
+          </p>
+        ) : (
+          others.map((w) => (
+            <DropdownMenuItem
+              key={JSON.stringify(w.target)}
+              disabled={!!w.blockedReason || pending}
+              onSelect={() => startOn(w)}
+              className="flex flex-col items-start gap-0.5"
+            >
+              <span className="text-sm font-semibold">{w.title}</span>
+              <span className="text-xs text-ink-muted">
+                {KIND_LABEL[w.kind]} · {w.pageKey}
+                {w.blockedReason ? ` · ${w.blockedReason}` : ""}
+              </span>
+            </DropdownMenuItem>
+          ))
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const floatingButton = pipApi() ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className="h-7 shrink-0 px-2"
+      onClick={() => void openFloating()}
+      aria-label="Open floating timer (stays on top of other apps)"
+      title="Floating timer — stays on top of your editor or design tool"
+    >
+      <PictureInPicture2 aria-hidden className="size-3.5" />
+    </Button>
+  ) : null;
+
+  const floating = pip
+    ? createPortal(
+        <div className="flex h-full flex-col gap-3 p-4 text-sm">
+          {task ? (
+            <>
+              <div className="min-w-0">
+                <p className="truncate text-xs text-ink-muted">
+                  {task.pageKey} · {task.pageName}
+                </p>
+                <p className="truncate font-bold">{task.title}</p>
+              </div>
+              <p className="text-3xl font-extrabold tabular-nums" aria-live="off">
+                {clock(elapsed)}
+                {task.estimateMinutes != null && (
+                  <span className="ml-2 text-sm font-semibold text-ink-muted">
+                    / {formatEstimateMinutes(task.estimateMinutes)}
+                  </span>
+                )}
+              </p>
+              <div className="flex gap-2">
+                <Button type="button" size="sm" disabled={pending} onClick={pause}>
+                  Pause
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="font-bold">No timer running</p>
+              <ul className="flex flex-col gap-1.5 overflow-y-auto">
+                {work.slice(0, 4).map((w) => (
+                  <li key={JSON.stringify(w.target)} className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 shrink-0 px-2"
+                      disabled={!!w.blockedReason || pending}
+                      onClick={() => startOn(w)}
+                    >
+                      Start
+                    </Button>
+                    <span className="truncate text-xs">
+                      <span className="text-ink-muted">{w.pageKey}</span> {w.title}
+                    </span>
+                  </li>
+                ))}
+                {work.length === 0 && (
+                  <li className="text-xs text-ink-muted">Nothing is assigned to you right now.</li>
+                )}
+              </ul>
+            </>
+          )}
+          {error && <p className="text-xs font-semibold text-status-negative">{error}</p>}
+        </div>,
+        pip.document.body,
+      )
+    : null;
+
+  if (!task) {
+    if (work.length === 0) return floating;
+    return (
+      <>
+        <div
+          className={cn(
+            "hidden items-center gap-1 rounded-full border px-3 py-1 text-xs sm:flex",
+            nudging
+              ? "border-status-attention bg-status-attention-soft"
+              : "border-border bg-surface",
+          )}
+        >
+          <span className="font-semibold text-ink-muted">
+            {nudging ? "No timer running — start one?" : "No timer running"}
+          </span>
+          {workMenu("Start")}
+          {floatingButton}
+        </div>
+        {error && (
+          <span
+            role="alert"
+            className="hidden text-xs font-semibold text-status-negative sm:inline"
+          >
+            {error}
+          </span>
+        )}
+        {floating}
+      </>
+    );
+  }
 
   return (
-    <div className="hidden max-w-md items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-xs sm:flex">
-      <span className="truncate font-semibold text-ink" title={`${task.pageKey} ${task.title}`}>
-        <span className="text-ink-muted">{task.pageKey}</span> {task.title}
-      </span>
-      <span className="shrink-0 text-ink-muted tabular-nums">
-        {formatDuration(displayMs)}
-        {task.estimateMinutes != null && <> / {formatEstimateMinutes(task.estimateMinutes)}</>}
-      </span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-7 shrink-0 px-2"
-        disabled={pending}
-        onClick={() =>
-          start(async () => {
-            const r = await pauseWorkItem(task.workItemId);
-            if (r.ok) {
-              setTask(null);
-              setDisplayMs(0);
-            } else refresh();
-          })
-        }
-      >
-        Pause
-      </Button>
-      <Button type="button" variant="ghost" size="sm" className="h-7 shrink-0 px-2" asChild>
-        <Link href={`/projects/${task.projectId}?page=${task.pageId}`}>Open</Link>
-      </Button>
-    </div>
+    <>
+      <div className="hidden max-w-2xl items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-xs sm:flex">
+        <span className="truncate font-semibold text-ink" title={`${task.pageKey} ${task.title}`}>
+          <span className="text-ink-muted">{task.pageKey}</span> {task.title}
+        </span>
+        <span className="shrink-0 text-ink-muted tabular-nums">
+          {formatActive(elapsed)}
+          {task.estimateMinutes != null && <> / {formatEstimateMinutes(task.estimateMinutes)}</>}
+        </span>
+        {mode === "prompt" ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 shrink-0 px-2"
+            title="Lets RuyaFlow see whether you're at your computer (not what you do), so time spent in your editor or design tool counts as verified."
+            onClick={async () => {
+              const Api = idleDetectorApi();
+              if (!Api) return;
+              const res = await Api.requestPermission().catch(() => "denied" as const);
+              if (res === "granted") await startDetector();
+              else setMode("tab");
+            }}
+          >
+            Turn on activity check
+          </Button>
+        ) : (
+          <span
+            className="shrink-0 text-ink-muted"
+            title={
+              mode === "system"
+                ? "Keyboard or mouse activity on this computer verifies your time."
+                : "Only activity in a RuyaFlow tab can be verified in this browser; other time stays unverified."
+            }
+          >
+            {mode === "system" ? "Activity checked" : "Tab-only check"}
+          </span>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 shrink-0 px-2"
+          disabled={pending}
+          onClick={pause}
+        >
+          Pause
+        </Button>
+        {workMenu("Switch")}
+        {floatingButton}
+        <Button type="button" variant="ghost" size="sm" className="h-7 shrink-0 px-2" asChild>
+          <Link href={`/projects/${task.projectId}?page=${task.pageId}`}>Open</Link>
+        </Button>
+      </div>
+      {error && (
+        <span role="alert" className="hidden text-xs font-semibold text-status-negative sm:inline">
+          {error}
+        </span>
+      )}
+      {floating}
+    </>
   );
 }

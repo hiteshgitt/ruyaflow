@@ -7,6 +7,10 @@ import { PgBoss } from "pg-boss";
  */
 
 export const ESTIMATE_WARNING_QUEUE = "work_item.estimate_warning";
+/** Desktop (Web Push) delivery of in-app notifications. */
+export const PUSH_QUEUE = "notification.push";
+/** Every minute: stop task sessions with no activity for IDLE_STOP_MS. */
+export const IDLE_STOP_QUEUE = "work_item.idle_stop";
 
 type BossHandle = PgBoss;
 
@@ -26,6 +30,8 @@ export async function getBoss(): Promise<BossHandle | null> {
     const boss = new PgBoss(url);
     await boss.start();
     await boss.createQueue(ESTIMATE_WARNING_QUEUE);
+    await boss.createQueue(IDLE_STOP_QUEUE);
+    await boss.createQueue(PUSH_QUEUE);
     globalForBoss.pgBoss = boss;
     return boss;
   })();
@@ -66,5 +72,27 @@ export async function cancelEstimateWarningJob(jobId: string | null | undefined)
     await boss.cancel(ESTIMATE_WARNING_QUEUE, jobId);
   } catch {
     // Job may already have run or been cancelled — safe to ignore.
+  }
+}
+
+export type PushPayload = { notificationIds: string[] };
+
+/**
+ * Queue desktop delivery for freshly inserted notices. Called inside the notice's transaction,
+ * so it starts a few seconds later and retries if the rows aren't committed yet.
+ */
+export async function queuePush(notificationIds: string[]): Promise<void> {
+  if (notificationIds.length === 0) return;
+  if (!process.env.VAPID_PRIVATE_KEY) return;
+  const boss = await getBoss();
+  if (!boss) return;
+  try {
+    await boss.send(PUSH_QUEUE, { notificationIds } satisfies PushPayload, {
+      startAfter: 2,
+      retryLimit: 3,
+      retryDelay: 5,
+    });
+  } catch {
+    // A push is a convenience; the in-app notice is already stored.
   }
 }

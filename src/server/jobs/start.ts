@@ -1,6 +1,8 @@
 import "server-only";
 import { getBoss } from "./boss";
 import { registerEstimateWarningWorker } from "./estimate-warning";
+import { registerIdleStopWorker } from "./idle-stop";
+import { registerPushWorker } from "./push";
 
 /** Boot pg-boss and register workers. Safe to call once per process. */
 export async function startJobs() {
@@ -8,4 +10,6 @@ export async function startJobs() {
   const boss = await getBoss();
   if (!boss) return;
   await registerEstimateWarningWorker();
+  await registerIdleStopWorker();
+  await registerPushWorker();
 }

@@ -2,13 +2,17 @@ import { and, eq, isNull } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { type Ctx, ForbiddenError } from "@/server/auth/permissions";
 import { db } from "@/server/db";
-import { auditEvent, projectMember, workItemSession } from "@/server/db/schema";
+import { auditEvent, notification, projectMember, workItemSession } from "@/server/db/schema";
 import { ValidationError } from "@/server/services/errors";
 import { getPageTime, getProjectTime } from "@/server/services/time";
 import {
   addWorkItem,
+  adjustWorkItemSession,
+  assignWorkItem,
   getMyRunningTask,
   pauseWorkItem,
+  recordHeartbeat,
+  stopIdleSessions,
   setWorkItemEstimate,
   setWorkItemState,
   startWorkItem,
@@ -216,5 +220,204 @@ describe("time on page from the audit log", () => {
     await expect(getPageTime(client, p.id)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(getPageTime(dev, p.id)).resolves.toBeTruthy();
     await expect(getProjectTime(dev, projectId)).rejects.toBeInstanceOf(ForbiddenError);
+  });
+});
+
+describe("proof of work: heartbeats, idle stop, corrections", () => {
+  const MIN = 60_000;
+  const ago = (min: number, from = new Date()) => new Date(from.getTime() - min * MIN);
+
+  async function freshDev() {
+    const c = await makeUser(orgId, "developer");
+    await db
+      .insert(projectMember)
+      .values({ organizationId: orgId, projectId, userId: c.userId, role: "developer" });
+    return c;
+  }
+
+  async function runningTask(who: Ctx, title = "Task") {
+    const p = await makePage(orgId, projectId, { stage: "development" });
+    const w = await addWorkItem(who, p.id, { title, type: "frontend" });
+    await setWorkItemEstimate(who, w.id, 120);
+    await startWorkItem(who, w.id);
+    const s = await db.query.workItemSession.findFirst({
+      where: and(eq(workItemSession.workItemId, w.id), isNull(workItemSession.endedAt)),
+    });
+    if (!s) throw new Error("no session");
+    return { p, w, s };
+  }
+
+  /** Pretend the session started `min` minutes ago (and was last seen at `aliveMin` ago). */
+  async function backdate(sessionId: string, min: number, aliveMin: number | null = null) {
+    await db
+      .update(workItemSession)
+      .set({ startedAt: ago(min), lastAliveAt: aliveMin === null ? null : ago(aliveMin) })
+      .where(eq(workItemSession.id, sessionId));
+  }
+
+  it("an active heartbeat adds verified time and records the source", async () => {
+    const me = await freshDev();
+    const { w, s } = await runningTask(me);
+    await backdate(s.id, 1);
+    const running = await recordHeartbeat(me, { signal: "active", source: "system" });
+    expect(running?.activitySource).toBe("system");
+    const row = await db.query.workItemSession.findFirst({ where: eq(workItemSession.id, s.id) });
+    expect(row?.heartbeatCount).toBe(1);
+    expect(row?.verifiedMs).toBeGreaterThanOrEqual(59 * 1000);
+    expect(row?.verifiedMs).toBeLessThanOrEqual(65 * 1000);
+
+    // An idle beat is recorded but adds nothing and doesn't refresh presence.
+    const before = row?.lastAliveAt;
+    await recordHeartbeat(me, { signal: "idle", source: "system" });
+    const after = await db.query.workItemSession.findFirst({ where: eq(workItemSession.id, s.id) });
+    expect(after?.heartbeatCount).toBe(2);
+    expect(after?.lastAliveAt).toEqual(before);
+    await pauseWorkItem(me, w.id);
+  });
+
+  it("a forgotten timer stops at the last activity, audited as automation, person told", async () => {
+    const me = await freshDev();
+    const { w, s } = await runningTask(me, "Forgotten");
+    await backdate(s.id, 3 * 60, 2 * 60 + 30); // started 3 h ago, last seen 2.5 h ago
+    const stopped = await stopIdleSessions(new Date());
+    expect(stopped).toBeGreaterThanOrEqual(1);
+
+    const row = await db.query.workItemSession.findFirst({ where: eq(workItemSession.id, s.id) });
+    expect(row?.endReason).toBe("idle");
+    expect(row?.endedAt).toEqual(row?.lastAliveAt);
+    const audit = await db.query.auditEvent.findFirst({
+      where: and(eq(auditEvent.entityId, w.id), eq(auditEvent.action, "work_item.idle_stop")),
+    });
+    expect(audit?.actorType).toBe("automation");
+    const told = await db.query.notification.findFirst({
+      where: and(eq(notification.userId, me.userId), eq(notification.kind, "timer.idle_stop")),
+    });
+    expect(told).toBeTruthy();
+    expect(await getMyRunningTask(me)).toBeNull();
+  });
+
+  it("a late heartbeat can't revive away time, and Pause on a stale timer ends at last activity", async () => {
+    const me = await freshDev();
+    const a = await runningTask(me, "Late beat");
+    await backdate(a.s.id, 60, 40);
+    expect(await recordHeartbeat(me, { signal: "active", source: "tab" })).toBeNull();
+    const rowA = await db.query.workItemSession.findFirst({
+      where: eq(workItemSession.id, a.s.id),
+    });
+    expect(rowA?.endReason).toBe("idle");
+    expect(rowA?.verifiedMs).toBe(0);
+
+    const b = await runningTask(me, "Late pause");
+    await backdate(b.s.id, 60, 45);
+    await pauseWorkItem(me, b.w.id);
+    const rowB = await db.query.workItemSession.findFirst({
+      where: eq(workItemSession.id, b.s.id),
+    });
+    expect(rowB?.endReason).toBe("idle");
+    expect(rowB?.endedAt).toEqual(rowB?.lastAliveAt);
+  });
+
+  it("reassigning a task stops the previous person's running clock", async () => {
+    const a = await freshDev();
+    const b = await freshDev();
+    const { w, s } = await runningTask(a, "Handover");
+    await assignWorkItem(lead, w.id, b.userId);
+    const row = await db.query.workItemSession.findFirst({ where: eq(workItemSession.id, s.id) });
+    expect(row?.endReason).toBe("reassign");
+    expect(row?.endedAt).toBeInstanceOf(Date);
+    expect(await getMyRunningTask(a)).toBeNull();
+  });
+
+  it("credits each session to the person who ran it", async () => {
+    const a = await freshDev();
+    const b = await freshDev();
+    const { w, s } = await runningTask(a, "Shared");
+    await pauseWorkItem(a, w.id);
+    await db
+      .update(workItemSession)
+      .set({ startedAt: ago(90), endedAt: ago(60) })
+      .where(eq(workItemSession.id, s.id));
+    await startWorkItem(b, w.id);
+    await pauseWorkItem(b, w.id);
+    await db
+      .update(workItemSession)
+      .set({ startedAt: ago(50), endedAt: ago(40) })
+      .where(and(eq(workItemSession.workItemId, w.id), eq(workItemSession.userId, b.userId)));
+
+    const { taskPeople } = await getProjectTime(pm, projectId);
+    const ra = taskPeople.find((r) => r.personId === a.userId);
+    const rb = taskPeople.find((r) => r.personId === b.userId);
+    expect(ra?.clockedMs).toBe(30 * MIN);
+    expect(rb?.clockedMs).toBe(10 * MIN);
+    // No heartbeats were sent: unknown, not unverified.
+    expect(ra).toMatchObject({ verifiedMs: 0, unverifiedMs: 0, noDataMs: 30 * MIN });
+  });
+
+  it("people correct their own closed sessions with a reason; the lead is told", async () => {
+    const me = await freshDev();
+    const other = await freshDev();
+    const { w, s } = await runningTask(me, "Correct me");
+    await pauseWorkItem(me, w.id);
+    await db
+      .update(workItemSession)
+      .set({ startedAt: ago(5 * 60), endedAt: ago(60) })
+      .where(eq(workItemSession.id, s.id));
+    const original = ago(60);
+
+    await expect(
+      adjustWorkItemSession(me, s.id, { endedAt: ago(3 * 60), reason: " " }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      adjustWorkItemSession(other, s.id, { endedAt: ago(3 * 60), reason: "not mine" }),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(
+      adjustWorkItemSession(me, s.id, { endedAt: ago(6 * 60), reason: "before start" }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      adjustWorkItemSession(me, s.id, { endedAt: new Date(Date.now() + 60 * MIN), reason: "x" }),
+    ).rejects.toBeInstanceOf(ValidationError);
+
+    await adjustWorkItemSession(me, s.id, { endedAt: ago(3 * 60), reason: "Forgot to pause" });
+    const row = await db.query.workItemSession.findFirst({ where: eq(workItemSession.id, s.id) });
+    expect(row?.adjustReason).toBe("Forgot to pause");
+    expect(row?.adjustedById).toBe(me.userId);
+    expect(Math.abs((row?.originalEndedAt?.getTime() ?? 0) - original.getTime())).toBeLessThan(
+      5000,
+    );
+    const audit = await db.query.auditEvent.findFirst({
+      where: and(eq(auditEvent.entityId, w.id), eq(auditEvent.action, "work_item.session_adjust")),
+    });
+    expect(audit?.reason).toBe("Forgot to pause");
+    const told = await db.query.notification.findFirst({
+      where: and(
+        eq(notification.userId, lead.userId),
+        eq(notification.kind, "work_item.session_adjust"),
+      ),
+    });
+    expect(told).toBeTruthy();
+
+    // A second correction keeps the very first original end.
+    await adjustWorkItemSession(me, s.id, { endedAt: ago(2 * 60), reason: "Actually 2 pm" });
+    const again = await db.query.workItemSession.findFirst({ where: eq(workItemSession.id, s.id) });
+    expect(again?.originalEndedAt).toEqual(row?.originalEndedAt);
+  });
+
+  it("refuses a correction that would overlap the person's next session", async () => {
+    const me = await freshDev();
+    const first = await runningTask(me, "First");
+    await pauseWorkItem(me, first.w.id);
+    await db
+      .update(workItemSession)
+      .set({ startedAt: ago(120), endedAt: ago(100) })
+      .where(eq(workItemSession.id, first.s.id));
+    const second = await runningTask(me, "Second");
+    await pauseWorkItem(me, second.w.id);
+    await db
+      .update(workItemSession)
+      .set({ startedAt: ago(90), endedAt: ago(80) })
+      .where(eq(workItemSession.id, second.s.id));
+    await expect(
+      adjustWorkItemSession(me, first.s.id, { endedAt: ago(85), reason: "Worked longer" }),
+    ).rejects.toBeInstanceOf(ValidationError);
   });
 });

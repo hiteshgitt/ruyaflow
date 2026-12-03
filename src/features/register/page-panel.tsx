@@ -4,7 +4,7 @@ import { Bot, ExternalLink, Sparkles, User } from "lucide-react";
 import Link from "next/link";
 import { useQueryState } from "nuqs";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, useTransition, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useState, useTransition, type ReactNode } from "react";
 import { OwnerCell } from "@/components/owner-cell";
 import { StatusChip } from "@/components/status-chip";
 import { Button } from "@/components/ui/button";
@@ -65,6 +65,7 @@ import {
   recordApproval,
   requestException,
   addWorkItem,
+  adjustWorkItemSession,
   pauseWorkItem,
   removeWorkItem,
   setPageLink,
@@ -74,7 +75,18 @@ import {
   transition,
   updateChecklistItem,
 } from "./actions";
-import { TIMED_STAGES, formatDuration, formatEstimateMinutes, taskTiming } from "@/lib/time";
+import {
+  ADJUST_WINDOW_MS,
+  TIMED_STAGES,
+  formatActive,
+  formatDuration,
+  formatEstimateMinutes,
+  segmentMs,
+  taskTiming,
+  verifiedSegmentMs,
+} from "@/lib/time";
+import { TASK_CHANGED_EVENT } from "@/features/shell/running-task-chip";
+import { addMissed, pauseWork, startWork } from "@/features/timer/actions";
 import { assignPageRole } from "@/features/projects/actions";
 import { LEAD_LABEL, PAGE_ROLE_SLOTS, type PageRoleSlot, SLOT_LABEL, stageSlot } from "@/lib/team";
 import { SourceTip } from "./cells";
@@ -253,6 +265,14 @@ function PanelBody({ detail, onChanged }: { detail: PageDetail; onChanged: () =>
       </SheetHeader>
 
       {can.transition && <StageActions detail={detail} onChanged={onChanged} />}
+      {detail.stageWork && (
+        <StageWorkBar
+          pageId={page.id}
+          work={detail.stageWork}
+          viewerId={detail.viewerId}
+          onChanged={onChanged}
+        />
+      )}
 
       <Tabs defaultValue="overview" className="gap-0 px-6 pt-4 pb-8">
         <div className="-mx-6 overflow-x-auto px-6">
@@ -425,6 +445,7 @@ function PanelBody({ detail, onChanged }: { detail: PageDetail; onChanged: () =>
                   items={e.workItems}
                   progress={measures.implementation}
                   editable={can.workItems}
+                  viewerId={detail.viewerId}
                   onChanged={onChanged}
                 />
               </Section>
@@ -1716,12 +1737,14 @@ function WorkItemList({
   items,
   progress,
   editable,
+  viewerId,
   onChanged,
 }: {
   pageId: string;
   items: Evidence["workItems"];
   progress: PageDetail["measures"]["implementation"];
   editable: boolean;
+  viewerId: string;
   onChanged: () => Promise<void>;
 }) {
   const [title, setTitle] = useState("");
@@ -1739,6 +1762,8 @@ function WorkItemList({
       const res = await fn();
       if (!res.ok) return setError(res.error);
       after?.();
+      // Let the header chip pick up Start / Pause / Done right away.
+      window.dispatchEvent(new Event(TASK_CHANGED_EVENT));
       await onChanged();
     });
   }
@@ -1758,6 +1783,7 @@ function WorkItemList({
         <StatusChip {...implementationChip(progress)} />
         <span className="text-ink-muted">
           Counted from ticked tasks. Active time is Start/Pause sessions — estimate required first.
+          Verified time is the part backed by activity checks while the timer ran.
         </span>
       </div>
       {items.length > 0 && (
@@ -1944,6 +1970,22 @@ function WorkItemList({
                     </div>
                   </form>
                 )}
+                {editable && !w.excluded && (
+                  <MissedTime
+                    target={{ kind: "task", workItemId: w.id }}
+                    label={w.title}
+                    onDone={onChanged}
+                  />
+                )}
+                {w.sessions.length > 0 && (
+                  <SessionList
+                    title={w.title}
+                    sessions={w.sessions}
+                    viewerId={viewerId}
+                    pending={pending}
+                    onAdjust={(input) => act(() => adjustWorkItemSession(input))}
+                  />
+                )}
                 {excluding === w.id && (
                   <form
                     noValidate
@@ -2033,14 +2075,392 @@ function TaskTimingNote({ item }: { item: Evidence["workItems"][number] }) {
   const est = formatEstimateMinutes(item.estimateMinutes);
   const bits: string[] = [];
   if (item.estimateMinutes) bits.push(`Est ${est}`);
-  if (t.state === "running") bits.push(`Active ${formatDuration(t.ms)} · running`);
-  else if (t.state === "paused") bits.push(`Active ${formatDuration(t.ms)} · paused`);
-  else if (t.state === "finished")
-    bits.push(`Active ${formatDuration(t.ms)}${t.overEstimate ? " · over estimate" : ""}`);
-  else if (t.state === "finished_unknown_start") bits.push("Start not recorded");
+  if (t.state === "running" || t.state === "paused" || t.state === "finished") {
+    const verified =
+      t.verifiedMs === null ? "no activity data" : `verified ${formatActive(t.verifiedMs)}`;
+    bits.push(`Active ${formatActive(t.ms)} (${verified})`);
+    if (t.state !== "finished") bits.push(t.state);
+    if (t.overEstimate) bits.push("over estimate");
+  } else if (t.state === "finished_unknown_start") bits.push("Start not recorded");
   else if (!item.estimateMinutes) bits.push("Estimate required to start");
   if (bits.length === 0) return null;
   return <span className="block text-xs text-ink-muted tabular-nums">{bits.join(" · ")}</span>;
+}
+
+type SessionItem = Evidence["workItems"][number]["sessions"][number];
+
+const timeFmt = new Intl.DateTimeFormat("en", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** Local "YYYY-MM-DDTHH:mm" for a datetime-local input. */
+function toLocalInput(d: Date) {
+  const off = d.getTimezoneOffset() * 60_000;
+  return new Date(d.getTime() - off).toISOString().slice(0, 16);
+}
+
+/**
+ * Every Start→Pause stretch on a task: who, when, clocked vs verified, and how it ended.
+ * Idle stops and corrections are labelled, never hidden. The person who ran a closed session
+ * can correct its end (with a reason) within 7 days.
+ */
+function SessionList({
+  title,
+  sessions,
+  viewerId,
+  pending,
+  onAdjust,
+}: {
+  title: string;
+  sessions: SessionItem[];
+  viewerId: string;
+  pending: boolean;
+  onAdjust: (input: { sessionId: string; endedAt: string; reason: string }) => void;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [end, setEnd] = useState("");
+  const [why, setWhy] = useState("");
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [now] = useState(() => Date.now());
+  const flagged = sessions.filter((s) => s.adjustedAt || s.endReason === "idle").length;
+
+  return (
+    <details className="rounded-xl bg-surface-muted px-3 py-2 text-xs">
+      <summary className="cursor-pointer font-semibold text-ink-muted focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none">
+        {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
+        {flagged > 0 && ` · ${flagged} flagged`}
+      </summary>
+      <ul className="mt-2 flex flex-col gap-2">
+        {sessions.map((s) => {
+          const start = new Date(s.startedAt);
+          const stop = s.endedAt ? new Date(s.endedAt) : null;
+          const seg = { startedAt: start, endedAt: stop };
+          const verified = verifiedSegmentMs({ ...s, ...seg });
+          const mine = s.userId === viewerId;
+          const canAdjust =
+            mine && !s.manual && stop !== null && now - start.getTime() <= ADJUST_WINDOW_MS;
+          return (
+            <li key={s.id} className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="tabular-nums">
+                  <span className="font-semibold text-ink">{s.userName ?? "Unknown person"}</span>{" "}
+                  {timeFmt.format(start)} → {stop ? timeFmt.format(stop) : "now"} ·{" "}
+                  {formatActive(segmentMs(seg))} clocked ·{" "}
+                  {verified === null ? "no activity data" : `${formatActive(verified)} verified`}
+                  {s.activitySource === "tab" && " (tab only)"}
+                </span>
+                <span className="flex flex-wrap items-center gap-1.5">
+                  {stop === null && <StatusChip tone="progress" label="Running" />}
+                  {s.endReason === "idle" && (
+                    <StatusChip tone="attention" label="Stopped: no activity" />
+                  )}
+                  {s.endReason === "reassign" && <StatusChip tone="neutral" label="Reassigned" />}
+                  {s.manual ? (
+                    <StatusChip tone="attention" label="Added manually · not verified" />
+                  ) : (
+                    s.adjustedAt && <StatusChip tone="attention" label="Adjusted" />
+                  )}
+                  {canAdjust && editing !== s.id && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2"
+                      disabled={pending}
+                      onClick={() => {
+                        setEditing(s.id);
+                        setEnd(toLocalInput(stop));
+                        setWhy("");
+                        setLocalError(null);
+                      }}
+                      aria-label={`Correct the end of your session on ${title} started ${timeFmt.format(start)}`}
+                    >
+                      Correct end
+                    </Button>
+                  )}
+                </span>
+              </div>
+              {s.manual && <p className="text-ink-muted">Reason: {s.adjustReason}</p>}
+              {s.adjustedAt && !s.manual && (
+                <p className="text-ink-muted">
+                  Originally ended{" "}
+                  {s.originalEndedAt ? timeFmt.format(new Date(s.originalEndedAt)) : "—"}. Reason:{" "}
+                  {s.adjustReason}
+                </p>
+              )}
+              {editing === s.id && (
+                <form
+                  noValidate
+                  className="flex flex-col gap-2 rounded-lg bg-surface p-3 sm:flex-row sm:items-end"
+                  onSubmit={(ev) => {
+                    ev.preventDefault();
+                    const at = new Date(end);
+                    if (!end || Number.isNaN(at.getTime()))
+                      return setLocalError("Pick when you actually stopped.");
+                    if (!why.trim()) return setLocalError("Say why the time is being corrected.");
+                    setLocalError(null);
+                    onAdjust({ sessionId: s.id, endedAt: at.toISOString(), reason: why });
+                    setEditing(null);
+                  }}
+                >
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={`${s.id}-end`}>Actually stopped at</Label>
+                    <Input
+                      id={`${s.id}-end`}
+                      type="datetime-local"
+                      value={end}
+                      min={toLocalInput(start)}
+                      onChange={(ev) => setEnd(ev.target.value)}
+                    />
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <Label htmlFor={`${s.id}-why`}>Reason (required, shown to your lead)</Label>
+                    <Input
+                      id={`${s.id}-why`}
+                      value={why}
+                      maxLength={500}
+                      onChange={(ev) => setWhy(ev.target.value)}
+                      placeholder="e.g. forgot to pause before lunch"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <Button type="submit" size="sm" disabled={pending}>
+                      Save
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setEditing(null)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </form>
+              )}
+              {editing === s.id && localError && (
+                <p role="alert" className="font-semibold text-status-negative">
+                  {localError}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
+
+/** "Forgot to start": add a stretch of time by hand, with a reason. Flagged, never verified. */
+function MissedTime({
+  target,
+  label,
+  onDone,
+}: {
+  target: Parameters<typeof addMissed>[0]["target"];
+  label: string;
+  onDone: () => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [why, setWhy] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const fid = useId();
+
+  if (!open)
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 w-fit px-2 text-xs"
+        onClick={() => {
+          const end = new Date();
+          setTo(toLocalInput(end));
+          setFrom(toLocalInput(new Date(end.getTime() - 60 * 60_000)));
+          setWhy("");
+          setError(null);
+          setOpen(true);
+        }}
+        aria-label={`Add missed time for ${label}`}
+      >
+        + Add missed time
+      </Button>
+    );
+
+  return (
+    <form
+      noValidate
+      className="flex flex-col gap-2 rounded-xl bg-surface-muted p-3 text-xs"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        const a = new Date(from);
+        const b = new Date(to);
+        if (!from || !to || Number.isNaN(a.getTime()) || Number.isNaN(b.getTime()))
+          return setError("Pick when you started and stopped.");
+        if (!why.trim()) return setError("Say why this time wasn't clocked.");
+        setError(null);
+        start(async () => {
+          const r = await addMissed({
+            target,
+            startedAt: a.toISOString(),
+            endedAt: b.toISOString(),
+            reason: why,
+          });
+          if (!r.ok) return setError(r.error);
+          setOpen(false);
+          await onDone();
+        });
+      }}
+    >
+      <p className="text-ink-muted">
+        Added time counts as clocked but is marked “added manually · not verified”, and your lead is
+        told.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`${fid}-from`}>Started</Label>
+          <Input
+            id={`${fid}-from`}
+            type="datetime-local"
+            value={from}
+            onChange={(ev) => setFrom(ev.target.value)}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`${fid}-to`}>Stopped</Label>
+          <Input
+            id={`${fid}-to`}
+            type="datetime-local"
+            value={to}
+            onChange={(ev) => setTo(ev.target.value)}
+          />
+        </div>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${fid}-why`}>Reason (required, shown to your lead)</Label>
+        <Input
+          id={`${fid}-why`}
+          value={why}
+          maxLength={500}
+          onChange={(ev) => setWhy(ev.target.value)}
+          placeholder="e.g. worked offline on the train, forgot to start"
+        />
+      </div>
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={pending}>
+          Add time
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+      </div>
+      {error && (
+        <p role="alert" className="font-semibold text-status-negative">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/**
+ * Timer for the stage work itself — designing, building, testing or reviewing this page —
+ * for whoever holds the stage (designer, developer, QA, owner). Tasks and bugs have their own.
+ */
+function StageWorkBar({
+  pageId,
+  work,
+  viewerId,
+  onChanged,
+}: {
+  pageId: string;
+  work: NonNullable<PageDetail["stageWork"]>;
+  viewerId: string;
+  onChanged: () => Promise<void>;
+}) {
+  const [pending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [now] = useState(() => Date.now());
+  const current = work.sessions.filter((s) => s.stage === work.stage);
+  const mineRunning = current.some((s) => s.userId === viewerId && s.endedAt === null);
+  const clocked = current.reduce(
+    (sum, s) =>
+      sum +
+      segmentMs(
+        { startedAt: new Date(s.startedAt), endedAt: s.endedAt ? new Date(s.endedAt) : null },
+        new Date(now),
+      ),
+    0,
+  );
+  if (!work.stage && work.sessions.length === 0) return null;
+
+  const act = (fn: () => Promise<ActionResult<null>>) =>
+    start(async () => {
+      setError(null);
+      const r = await fn();
+      if (!r.ok) return setError(r.error);
+      window.dispatchEvent(new Event(TASK_CHANGED_EVENT));
+      await onChanged();
+    });
+
+  return (
+    <section
+      aria-label="Page work timer"
+      className="flex flex-col gap-2 border-b border-border px-6 py-4 text-sm"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold">{work.label ? `${work.label} work` : "Page work"}</span>
+          {mineRunning && <StatusChip tone="progress" label="Your timer is running" />}
+          {work.stage && (
+            <span className="text-ink-muted tabular-nums">
+              {formatActive(clocked)} clocked in this stage
+            </span>
+          )}
+        </div>
+        {work.canTime && work.stage && (
+          <Button
+            type="button"
+            size="sm"
+            variant={mineRunning ? "outline" : "default"}
+            disabled={pending}
+            onClick={() =>
+              act(() =>
+                mineRunning
+                  ? pauseWork({ kind: "stage", pageId })
+                  : startWork({ kind: "stage", pageId }),
+              )
+            }
+          >
+            {mineRunning ? "Pause" : `Start ${work.label?.toLowerCase()} timer`}
+          </Button>
+        )}
+      </div>
+      {work.canTime && work.stage && (
+        <MissedTime
+          target={{ kind: "stage", pageId }}
+          label={`${work.label} work`}
+          onDone={onChanged}
+        />
+      )}
+      {work.sessions.length > 0 && (
+        <SessionList
+          title={`${work.label ?? "page"} work`}
+          sessions={work.sessions}
+          viewerId={viewerId}
+          pending={pending}
+          onAdjust={(input) => act(() => adjustWorkItemSession(input))}
+        />
+      )}
+      {error && <Alert>{error}</Alert>}
+    </section>
+  );
 }
 
 /* ---------- Time on page ---------- */

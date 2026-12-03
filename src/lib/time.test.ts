@@ -1,16 +1,23 @@
 import { describe, expect, it } from "vitest";
 import {
+  IDLE_STOP_MS,
   activeMs,
+  applyHeartbeat,
   average,
   estimateWarnDelayMs,
   finishedAt,
+  formatActive,
   formatDuration,
   formatEstimateMinutes,
   holderAt,
+  lastSignOfLife,
+  proofSummary,
   reworkRounds,
+  sessionEnd,
   spanMs,
   stageSpans,
   taskTiming,
+  verifiedSegmentMs,
   type StageMove,
 } from "./time";
 
@@ -129,5 +136,110 @@ describe("formatting", () => {
     expect(formatEstimateMinutes(90)).toBe("1 h 30 min");
     expect(average([])).toBeNull();
     expect(average([2, 4])).toBe(3);
+  });
+});
+
+describe("proof of work", () => {
+  const start = d(1, 9);
+  const at = (min: number) => new Date(start.getTime() + min * MINUTE);
+  const fresh = {
+    startedAt: start,
+    lastHeartbeatAt: null,
+    lastAliveAt: null,
+    heartbeatCount: 0,
+    verifiedMs: 0,
+  };
+
+  it("adds short gaps that end in an active beat, never a long silence", () => {
+    let s = { ...fresh, ...applyHeartbeat(fresh, at(1), "active") };
+    expect(s.verifiedMs).toBe(MINUTE);
+    s = { ...s, ...applyHeartbeat(s, at(2), "active") };
+    expect(s.verifiedMs).toBe(2 * MINUTE);
+    // 30 minutes of silence (laptop asleep) is not back-filled.
+    s = { ...s, ...applyHeartbeat(s, at(32), "active") };
+    expect(s.verifiedMs).toBe(2 * MINUTE);
+    expect(s.heartbeatCount).toBe(3);
+    expect(s.lastAliveAt).toEqual(at(32));
+  });
+
+  it("idle beats count as checks but not as presence; unknown beats keep the session alive", () => {
+    let s = { ...fresh, ...applyHeartbeat(fresh, at(1), "idle") };
+    expect(s.verifiedMs).toBe(0);
+    expect(s.lastAliveAt).toBeNull();
+    s = { ...s, ...applyHeartbeat(s, at(2), "unknown") };
+    expect(s.verifiedMs).toBe(0);
+    expect(s.lastAliveAt).toEqual(at(2));
+  });
+
+  it("an out-of-order beat never moves time backwards", () => {
+    const s = { ...fresh, ...applyHeartbeat(fresh, at(2), "active") };
+    const late = applyHeartbeat(s, at(1), "active");
+    expect(late.lastHeartbeatAt).toEqual(at(2));
+    expect(late.verifiedMs).toBe(s.verifiedMs);
+  });
+
+  it("ends a session now while fresh, at the last sign of life once stale", () => {
+    expect(sessionEnd({ startedAt: start, lastAliveAt: at(10) }, at(20))).toEqual({
+      endedAt: at(20),
+      idle: false,
+    });
+    // Forgot to pause over a weekend: the clock stops at the last activity.
+    expect(sessionEnd({ startedAt: start, lastAliveAt: at(40) }, d(4, 9))).toEqual({
+      endedAt: at(40),
+      idle: true,
+    });
+    // No heartbeat ever: the start is the last sign of life.
+    expect(sessionEnd({ startedAt: start, lastAliveAt: null }, at(16))).toEqual({
+      endedAt: start,
+      idle: true,
+    });
+    expect(lastSignOfLife({ startedAt: start, lastAliveAt: null })).toEqual(start);
+  });
+
+  it("keeps clocked, verified, unverified and no-data apart", () => {
+    const summary = proofSummary(
+      [
+        { startedAt: at(0), endedAt: at(60), verifiedMs: 50 * MINUTE, heartbeatCount: 60 },
+        { startedAt: at(60), endedAt: at(90), verifiedMs: 0, heartbeatCount: 0 },
+        // A correction shortened this session below its verified counter: capped.
+        { startedAt: at(90), endedAt: at(100), verifiedMs: 20 * MINUTE, heartbeatCount: 20 },
+      ],
+      at(200),
+    );
+    expect(summary).toEqual({
+      clockedMs: 100 * MINUTE,
+      verifiedMs: 60 * MINUTE,
+      unverifiedMs: 10 * MINUTE,
+      noDataMs: 30 * MINUTE,
+    });
+    expect(
+      verifiedSegmentMs({ startedAt: at(0), endedAt: at(5), verifiedMs: 0, heartbeatCount: 0 }),
+    ).toBeNull();
+  });
+
+  it("task timing reports verified time, or null when no session sent checks", () => {
+    const t = taskTiming({
+      done: true,
+      estimateMinutes: 60,
+      sessions: [
+        { startedAt: at(0), endedAt: at(30), verifiedMs: 25 * MINUTE, heartbeatCount: 30 },
+      ],
+    });
+    expect(t).toMatchObject({ state: "finished", ms: 30 * MINUTE, verifiedMs: 25 * MINUTE });
+    const legacy = taskTiming({
+      done: true,
+      estimateMinutes: 60,
+      sessions: [{ startedAt: at(0), endedAt: at(30) }],
+    });
+    expect(legacy).toMatchObject({ state: "finished", verifiedMs: null });
+  });
+
+  it("formats worked time to the minute", () => {
+    expect(formatActive(null)).toBe("Unknown");
+    expect(formatActive(20_000)).toBe("Under 1 min");
+    expect(formatActive(45 * MINUTE + 59_000)).toBe("45 min");
+    expect(formatActive(100 * MINUTE)).toBe("1 h 40 min");
+    expect(formatActive(120 * MINUTE)).toBe("2 h");
+    expect(IDLE_STOP_MS).toBe(15 * MINUTE);
   });
 });

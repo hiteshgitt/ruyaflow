@@ -15,6 +15,8 @@ import { projectCtx } from "./access";
 import { recordAudit } from "./audit";
 import { NotFoundError, ValidationError } from "./errors";
 import { notify } from "./notifications";
+import { closeOpenSessions, stageWorkLabel } from "./timers";
+import { STAGE_SLOT } from "@/lib/time";
 
 const SLOT_FIELD = {
   designer: "designerId",
@@ -88,6 +90,7 @@ export async function assignPageRole(
       key: true,
       name: true,
       projectId: true,
+      stage: true,
       designerId: true,
       developerId: true,
       qaId: true,
@@ -145,10 +148,21 @@ export async function assignPageRole(
       before: { slot, userId: before },
       after: { slot, userId },
     });
+    // Is the page in this slot's stage right now? Then the work is theirs to start.
+    const live = p.stage in STAGE_SLOT && STAGE_SLOT[p.stage as keyof typeof STAGE_SLOT] === slot;
+    if (live && before)
+      // The previous holder's running stage timer stops: the work moved to someone else.
+      await closeOpenSessions(tx, ctx, { pageId: p.id, stage: p.stage }, "reassign", new Date(), {
+        onlyUserId: before,
+      });
     await notify(tx, ctx, [userId], {
       kind: "page.assigned",
       title: `You're the ${SLOT_LABEL[slot].toLowerCase()} on ${p.key} ${p.name}`,
+      body: live
+        ? `It's in ${stageWorkLabel(p.stage).toLowerCase()} now — start your timer when you begin.`
+        : null,
       href: `/projects/${p.projectId}?page=${p.id}`,
+      startTarget: live ? { kind: "stage", pageId: p.id } : null,
     });
   });
 }

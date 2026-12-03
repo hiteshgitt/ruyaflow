@@ -38,6 +38,9 @@ import {
   severityChip,
 } from "@/lib/defects";
 import { ATTACHMENT_ACCEPT, MAX_ATTACHMENTS_PER_UPLOAD, formatBytes } from "@/lib/uploads";
+import { formatActive } from "@/lib/time";
+import { TASK_CHANGED_EVENT } from "@/features/shell/running-task-chip";
+import { pauseWork, startWork } from "@/features/timer/actions";
 import {
   DEFECT_SEVERITIES,
   type DefectSeverity,
@@ -276,6 +279,7 @@ function BugRow({
             )}{" "}
             · by {row.reporterName ?? "unknown"} · {relativeTime(row.createdAt)}
           </p>
+          <BugTimer row={row} />
           <button
             type="button"
             aria-expanded={expanded}
@@ -757,5 +761,45 @@ function ReportBugDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Start/Pause a fix (assignee) or retest (QA) timer on one bug, with total clocked time. */
+function BugTimer({ row }: { row: DefectRow }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const { clockedMs, running, canTime } = row.timer;
+  if (!canTime && clockedMs === 0) return null;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+      {clockedMs > 0 && (
+        <span className="text-ink-muted tabular-nums">{formatActive(clockedMs)} clocked</span>
+      )}
+      {running && <StatusChip tone="progress" label="Your timer is running" />}
+      {canTime && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 px-2"
+          disabled={pending}
+          aria-label={`${running ? "Pause" : "Start"} timer on ${row.key}`}
+          onClick={() =>
+            start(async () => {
+              setError(null);
+              const target = { kind: "bug" as const, defectId: row.id };
+              const r = running ? await pauseWork(target) : await startWork(target);
+              if (!r.ok) setError(r.error);
+              window.dispatchEvent(new Event(TASK_CHANGED_EVENT));
+              router.refresh();
+            })
+          }
+        >
+          {running ? "Pause" : "Start timer"}
+        </Button>
+      )}
+      {error && <span className="font-semibold text-status-negative">{error}</span>}
+    </div>
   );
 }

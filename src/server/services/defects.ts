@@ -11,7 +11,9 @@ import {
   defectAttachment,
   page,
   user,
+  workItemSession,
 } from "@/server/db/schema";
+import { activeMs } from "@/lib/time";
 import type { DefectSeverity, DefectStatus } from "@/server/db/schema/enums";
 import {
   DEFECT_STATUS_LABEL,
@@ -31,6 +33,7 @@ import { projectCtx } from "./access";
 import { recordAudit } from "./audit";
 import { NotFoundError, ValidationError } from "./errors";
 import { notify } from "./notifications";
+import { closeOpenSessions } from "./timers";
 import { assertProjectPerson } from "./projects";
 
 export type NewDefect = {
@@ -133,6 +136,7 @@ export async function reportDefect(ctx: Ctx, pageId: string, input: NewDefect) {
       title: `${row.key} assigned to you: ${row.title}`,
       body: `${row.severity} bug on ${p.key} ${p.name}${row.section ? ` · ${row.section}` : ""}`,
       href: bugHref(p.projectId, row.key),
+      startTarget: { kind: "bug", defectId: row.id },
     });
     return row;
   });
@@ -160,6 +164,9 @@ export async function updateDefectStatus(
     if (locked?.status !== d.status)
       throw new ValidationError("This bug was just changed by someone else — refresh");
     await tx.update(defect).set({ status: to, updatedAt: new Date() }).where(eq(defect.id, d.id));
+    // Fixed / closed / won't fix: the work on it is over, running bug timers stop.
+    if (to === "fixed" || to === "closed" || to === "wont_fix")
+      await closeOpenSessions(tx, ctx, { defectId: d.id }, "done", new Date());
     await recordAudit(tx, scoped, {
       entity: "defect",
       entityId: d.id,
@@ -171,11 +178,26 @@ export async function updateDefectStatus(
       reason: why,
     });
     // Both sides of the bug hear about every move: the reporter (QA) and the assignee (dev).
-    await notify(tx, ctx, [d.reportedById, d.assigneeId], {
+    // Fixed hands the bug to QA to verify, reopened hands it back to the developer: offer a timer.
+    const handover =
+      to === "fixed" || to === "retest" ? d.reportedById : to === "reopened" ? d.assigneeId : null;
+    await notify(
+      tx,
+      ctx,
+      [d.reportedById, d.assigneeId].filter((u) => u !== handover),
+      {
+        kind: `bug.${to}`,
+        title: `${d.key} is now ${DEFECT_STATUS_LABEL[to]}`,
+        body: why ? `${d.title} — ${why}` : d.title,
+        href: bugHref(p.projectId, d.key),
+      },
+    );
+    await notify(tx, ctx, [handover], {
       kind: `bug.${to}`,
-      title: `${d.key} is now ${DEFECT_STATUS_LABEL[to]}`,
+      title: `${d.key} is now ${DEFECT_STATUS_LABEL[to]} — over to you`,
       body: why ? `${d.title} — ${why}` : d.title,
       href: bugHref(p.projectId, d.key),
+      startTarget: { kind: "bug", defectId: d.id },
     });
   });
 }
@@ -189,6 +211,10 @@ export async function assignDefect(ctx: Ctx, defectId: string, assigneeId: strin
 
   await db.transaction(async (tx) => {
     await tx.update(defect).set({ assigneeId, updatedAt: new Date() }).where(eq(defect.id, d.id));
+    if (d.assigneeId)
+      await closeOpenSessions(tx, ctx, { defectId: d.id }, "reassign", new Date(), {
+        onlyUserId: d.assigneeId,
+      });
     await recordAudit(tx, scoped, {
       entity: "defect",
       entityId: d.id,
@@ -203,6 +229,7 @@ export async function assignDefect(ctx: Ctx, defectId: string, assigneeId: strin
       title: `${d.key} assigned to you: ${d.title}`,
       body: `${d.severity} bug on ${p.key} ${p.name}`,
       href: bugHref(p.projectId, d.key),
+      startTarget: { kind: "bug", defectId: d.id },
     });
   });
 }
@@ -237,6 +264,7 @@ export async function listDefects(ctx: Ctx, projectId: string) {
       buildVersion: artifactVersion.version,
       assigneeId: defect.assigneeId,
       assigneeName: assignee.name,
+      reportedById: defect.reportedById,
       reporterName: reporter.name,
     })
     .from(defect)
@@ -269,8 +297,44 @@ export async function listDefects(ctx: Ctx, projectId: string) {
         .orderBy(asc(defectAttachment.createdAt))
     : [];
 
+  // Bug-fix / retest timers: total clocked per bug and whether the viewer's timer runs on it.
+  const sessions = rows.length
+    ? await db
+        .select({
+          defectId: workItemSession.defectId,
+          userId: workItemSession.userId,
+          startedAt: workItemSession.startedAt,
+          endedAt: workItemSession.endedAt,
+        })
+        .from(workItemSession)
+        .where(
+          and(
+            eq(workItemSession.organizationId, ctx.organizationId),
+            inArray(
+              workItemSession.defectId,
+              rows.map((r) => r.id),
+            ),
+          ),
+        )
+    : [];
+  const now = new Date();
+  const triage = can(scoped, "defect:triage");
+  const timerFor = (r: (typeof rows)[number]) => {
+    const mine = sessions.filter((x) => x.defectId === r.id);
+    return {
+      clockedMs: activeMs(mine, now),
+      running: mine.some((x) => x.userId === ctx.userId && x.endedAt === null),
+      canTime:
+        (r.assigneeId === ctx.userId || triage) && !["closed", "wont_fix"].includes(r.status),
+    };
+  };
+
   return {
-    rows: rows.map((r) => ({ ...r, attachments: files.filter((f) => f.defectId === r.id) })),
+    rows: rows.map((r) => ({
+      ...r,
+      attachments: files.filter((f) => f.defectId === r.id),
+      timer: timerFor(r),
+    })),
     can: {
       report: can(scoped, "defect:write"),
       work: can(scoped, "defect:write"),

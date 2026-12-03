@@ -3,7 +3,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { type Ctx, assertCan } from "@/server/auth/permissions";
 import { db } from "@/server/db";
 import { auditEvent, page, user, workItem, workItemSession } from "@/server/db/schema";
-import { STAGES, type Stage } from "@/server/db/schema/enums";
+import { STAGES, type SessionKind, type Stage } from "@/server/db/schema/enums";
 import {
   type AssignmentChange,
   type ResponsibleSlot,
@@ -15,6 +15,9 @@ import {
   average,
   finishedAt,
   holderAt,
+  proofSummary,
+  segmentMs,
+  type SessionSegment,
   reworkRounds,
   spanMs,
   stageSpans,
@@ -71,7 +74,19 @@ export type PageTimeline = {
   elapsedMs: number;
 };
 
+export type TaskSessionTime = SessionSegment & {
+  kind: SessionKind;
+  manual: boolean;
+  /** What was timed: the task id, bug id, or "pageId:stage" for stage work. */
+  ref: string;
+  userId: string;
+  userName: string | null;
+  endReason: string | null;
+  adjusted: boolean;
+};
+
 export type TaskTime = {
+  sessions: TaskSessionTime[];
   id: string;
   pageId: string;
   title: string;
@@ -110,11 +125,27 @@ export type PersonStageTime = {
   reworkStretches: number;
 };
 
+/**
+ * Active time per person, from the sessions they ran themselves (not from who pressed Start
+ * first). Clocked = Start→Pause; verified = heartbeat-backed; no data = sessions with no
+ * heartbeat at all (unknown, not zero).
+ */
 export type PersonTaskTime = {
   personId: string;
   name: string;
-  tasksTimed: number;
-  avgTaskMs: number | null;
+  tasksWorked: number;
+  sessions: number;
+  clockedMs: number;
+  verifiedMs: number;
+  unverifiedMs: number;
+  noDataMs: number;
+  /** Clocked time split by what was timed: tasks, bugs, stage work. */
+  byKind: Record<SessionKind, number>;
+  /** Sessions whose end was corrected. */
+  adjustedSessions: number;
+  /** Sessions added by hand afterwards ("forgot to start"). */
+  manualSessions: number;
+  idleStops: number;
   tasksRunning: number;
   tasksOverEstimate: number;
 };
@@ -129,7 +160,7 @@ export async function getProjectTime(ctx: Ctx, projectId: string, now = new Date
     .from(page)
     .where(and(eq(page.organizationId, ctx.organizationId), eq(page.projectId, projectId)))
     .orderBy(asc(page.key));
-  const { timelines, tasks } = await loadTimelines(
+  const { timelines, tasks, workSessions } = await loadTimelines(
     ctx,
     projectId,
     rows.map((r) => r.id),
@@ -183,47 +214,75 @@ export async function getProjectTime(ctx: Ctx, projectId: string, now = new Date
         TIMED_STAGES.indexOf(a.stage) - TIMED_STAGES.indexOf(b.stage),
     );
 
-  const byStarter = new Map<
+  const overTasks = new Set(
+    tasks.filter((t) => "overEstimate" in t.timing && t.timing.overEstimate).map((t) => t.id),
+  );
+  const doneWithoutStart = tasks.filter((t) => t.timing.state === "finished_unknown_start").length;
+  const byPerson = new Map<
     string,
-    { name: string; durations: number[]; running: number; over: number }
+    {
+      name: string;
+      segments: SessionSegment[];
+      items: Set<string>;
+      byKind: Record<SessionKind, number>;
+      adjusted: number;
+      manual: number;
+      idle: number;
+      running: number;
+      over: Set<string>;
+    }
   >();
-  let doneWithoutStart = 0;
-  for (const task of tasks) {
-    if (task.timing.state === "finished_unknown_start") doneWithoutStart += 1;
-    if (!task.startedById) continue;
-    const row = byStarter.get(task.startedById) ?? {
-      name: task.startedByName ?? "Unknown person",
-      durations: [],
+  for (const sess of workSessions) {
+    const row = byPerson.get(sess.userId) ?? {
+      name: sess.userName ?? "Unknown person",
+      segments: [],
+      items: new Set<string>(),
+      byKind: { task: 0, bug: 0, stage: 0 },
+      adjusted: 0,
+      manual: 0,
+      idle: 0,
       running: 0,
-      over: 0,
+      over: new Set<string>(),
     };
-    if (task.timing.state === "finished") {
-      row.durations.push(task.timing.ms);
-      if (task.timing.overEstimate) row.over += 1;
-    }
-    if (task.timing.state === "running") {
-      row.running += 1;
-      if (task.timing.overEstimate) row.over += 1;
-    }
-    if (task.timing.state === "paused" && task.timing.overEstimate) row.over += 1;
-    byStarter.set(task.startedById, row);
+    row.segments.push(sess);
+    row.items.add(`${sess.kind}:${sess.ref}`);
+    row.byKind[sess.kind] += segmentMs(sess, now);
+    if (sess.manual) row.manual += 1;
+    else if (sess.adjusted) row.adjusted += 1;
+    if (sess.endReason === "idle") row.idle += 1;
+    if (sess.endedAt === null) row.running += 1;
+    if (sess.kind === "task" && overTasks.has(sess.ref)) row.over.add(sess.ref);
+    byPerson.set(sess.userId, row);
   }
-  const taskPeople: PersonTaskTime[] = [...byStarter.entries()]
-    .map(([personId, r]) => ({
-      personId,
-      name: r.name,
-      tasksTimed: r.durations.length,
-      avgTaskMs: average(r.durations),
-      tasksRunning: r.running,
-      tasksOverEstimate: r.over,
-    }))
+  const taskPeople: PersonTaskTime[] = [...byPerson.entries()]
+    .map(([personId, r]) => {
+      const proof = proofSummary(r.segments, now);
+      return {
+        personId,
+        name: r.name,
+        tasksWorked: r.items.size,
+        sessions: r.segments.length,
+        ...proof,
+        byKind: r.byKind,
+        adjustedSessions: r.adjusted,
+        manualSessions: r.manual,
+        idleStops: r.idle,
+        tasksRunning: r.running,
+        tasksOverEstimate: r.over.size,
+      };
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
 
   return { pages: timelines, people, taskPeople, doneWithoutStart, tasks };
 }
 
 async function loadTimelines(ctx: Ctx, projectId: string, pageIds: string[], now: Date) {
-  if (pageIds.length === 0) return { timelines: [] as PageTimeline[], tasks: [] as TaskTime[] };
+  if (pageIds.length === 0)
+    return {
+      timelines: [] as PageTimeline[],
+      tasks: [] as TaskTime[],
+      workSessions: [] as TaskSessionTime[],
+    };
   const org = ctx.organizationId;
   const [pages, events, items] = await Promise.all([
     db
@@ -278,31 +337,50 @@ async function loadTimelines(ctx: Ctx, projectId: string, pageIds: string[], now
       .orderBy(asc(workItem.createdAt)),
   ]);
 
-  const itemIds = items.map((i) => i.id);
-  const sessionRows =
-    itemIds.length === 0
-      ? []
-      : await db
-          .select({
-            workItemId: workItemSession.workItemId,
-            userId: workItemSession.userId,
-            startedAt: workItemSession.startedAt,
-            endedAt: workItemSession.endedAt,
-          })
-          .from(workItemSession)
-          .where(
-            and(
-              eq(workItemSession.organizationId, org),
-              inArray(workItemSession.workItemId, itemIds),
-            ),
-          )
-          .orderBy(asc(workItemSession.startedAt));
+  const sessionRows = await db
+    .select({
+      workItemId: workItemSession.workItemId,
+      kind: workItemSession.kind,
+      manual: workItemSession.manual,
+      defectId: workItemSession.defectId,
+      pageId: workItemSession.pageId,
+      stage: workItemSession.stage,
+      userId: workItemSession.userId,
+      startedAt: workItemSession.startedAt,
+      endedAt: workItemSession.endedAt,
+      verifiedMs: workItemSession.verifiedMs,
+      heartbeatCount: workItemSession.heartbeatCount,
+      endReason: workItemSession.endReason,
+      adjustedAt: workItemSession.adjustedAt,
+    })
+    .from(workItemSession)
+    .where(and(eq(workItemSession.organizationId, org), inArray(workItemSession.pageId, pageIds)))
+    .orderBy(asc(workItemSession.startedAt));
 
-  const sessionsByItem = new Map<string, { startedAt: Date; endedAt: Date | null }[]>();
-  for (const s of sessionRows) {
-    const list = sessionsByItem.get(s.workItemId) ?? [];
-    list.push({ startedAt: s.startedAt, endedAt: s.endedAt });
-    sessionsByItem.set(s.workItemId, list);
+  const sessionsByItem = new Map<string, Omit<TaskSessionTime, "userName">[]>();
+  const refOf = (s: {
+    workItemId: string | null;
+    defectId: string | null;
+    pageId: string;
+    stage: string | null;
+  }) => s.workItemId ?? s.defectId ?? `${s.pageId}:${s.stage ?? ""}`;
+  const toTime = (r: (typeof sessionRows)[number]) => ({
+    kind: r.kind,
+    manual: r.manual,
+    ref: refOf(r),
+    userId: r.userId,
+    startedAt: r.startedAt,
+    endedAt: r.endedAt,
+    verifiedMs: r.verifiedMs,
+    heartbeatCount: r.heartbeatCount,
+    endReason: r.endReason,
+    adjusted: r.adjustedAt !== null,
+  });
+  for (const r of sessionRows) {
+    if (!r.workItemId) continue;
+    const list = sessionsByItem.get(r.workItemId) ?? [];
+    list.push(toTime(r));
+    sessionsByItem.set(r.workItemId, list);
   }
 
   const movesByPage = new Map<string, StageMove[]>();
@@ -395,8 +473,12 @@ async function loadTimelines(ctx: Ctx, projectId: string, pageIds: string[], now
   const tasks: TaskTime[] = items
     .filter((i) => !i.excluded)
     .map((i) => {
-      const sessions = sessionsByItem.get(i.id) ?? [];
+      const sessions = (sessionsByItem.get(i.id) ?? []).map((s) => ({
+        ...s,
+        userName: names.get(s.userId) ?? null,
+      }));
       return {
+        sessions,
         id: i.id,
         pageId: i.pageId,
         title: i.title,
@@ -409,7 +491,11 @@ async function loadTimelines(ctx: Ctx, projectId: string, pageIds: string[], now
       };
     });
 
-  return { timelines, tasks };
+  const workSessions: TaskSessionTime[] = sessionRows.map((r) => ({
+    ...toTime(r),
+    userName: names.get(r.userId) ?? null,
+  }));
+  return { timelines, tasks, workSessions };
 }
 
 function field(obj: unknown, key: string): string | null {
