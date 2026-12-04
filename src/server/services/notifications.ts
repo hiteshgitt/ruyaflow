@@ -2,7 +2,7 @@ import "server-only";
 import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { Ctx } from "@/server/auth/permissions";
 import { type Tx, db } from "@/server/db";
-import { type TimerTargetJson, notification } from "@/server/db/schema";
+import { type TimerTargetJson, notification, workItemSession } from "@/server/db/schema";
 import { queueEmail, queuePush } from "@/server/jobs/boss";
 
 export type NotifyInput = {
@@ -78,7 +78,38 @@ export async function listMyNotifications(ctx: Ctx, limit = 30) {
       .from(notification)
       .where(and(mine(ctx), isNull(notification.readAt))),
   ]);
-  return { rows, unread: unread?.n ?? 0 };
+  // Which "Start timer" notices point at a timer the caller already has running, so the bell
+  // offers Pause instead of a second start.
+  const open = rows.some((r) => r.startTarget)
+    ? await db
+        .select({
+          kind: workItemSession.kind,
+          workItemId: workItemSession.workItemId,
+          defectId: workItemSession.defectId,
+          pageId: workItemSession.pageId,
+        })
+        .from(workItemSession)
+        .where(
+          and(
+            eq(workItemSession.organizationId, ctx.organizationId),
+            eq(workItemSession.userId, ctx.userId),
+            isNull(workItemSession.endedAt),
+          ),
+        )
+    : [];
+  const isRunning = (t: TimerTargetJson | null) =>
+    !!t &&
+    open.some((o) =>
+      t.kind === "task"
+        ? o.workItemId === t.workItemId
+        : t.kind === "bug"
+          ? o.defectId === t.defectId
+          : o.kind === "stage" && o.pageId === t.pageId,
+    );
+  return {
+    rows: rows.map((r) => ({ ...r, running: isRunning(r.startTarget) })),
+    unread: unread?.n ?? 0,
+  };
 }
 
 export type MyNotifications = Awaited<ReturnType<typeof listMyNotifications>>;

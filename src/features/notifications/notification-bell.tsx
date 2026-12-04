@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, Play } from "lucide-react";
+import { Bell, Pause, Play } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import {
 import { relativeTime } from "@/lib/display";
 import type { MyNotifications } from "@/server/services/notifications";
 import { TASK_CHANGED_EVENT } from "@/features/shell/running-task-chip";
-import { startFromNotice } from "@/features/timer/actions";
+import { pauseWork, startFromNotice } from "@/features/timer/actions";
 import {
   desktopAlertState,
   disableDesktopAlerts,
@@ -48,7 +48,12 @@ export function NotificationBell({ initial }: { initial: MyNotifications }) {
     const t = setInterval(() => {
       if (document.visibilityState === "visible") refresh();
     }, POLL_MS);
-    return () => clearInterval(t);
+    // A timer started or paused anywhere else (floating bar, page panel) flips Start/Pause here.
+    window.addEventListener(TASK_CHANGED_EVENT, refresh);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener(TASK_CHANGED_EVENT, refresh);
+    };
   }, [refresh]);
 
   const open = (ids: string[]) =>
@@ -121,18 +126,32 @@ export function NotificationBell({ initial }: { initial: MyNotifications }) {
                 {n.startTarget && (
                   <DropdownMenuItem
                     className="ml-5 w-fit gap-1.5 rounded-full text-xs font-semibold text-brand-blue"
-                    onSelect={() =>
+                    onSelect={() => {
+                      const target = n.startTarget;
+                      if (!target) return;
                       startTransition(async () => {
-                        const r = await startFromNotice(n.id);
-                        setNotice(r.ok ? "Timer started." : r.error);
+                        const r = n.running ? await pauseWork(target) : await startFromNotice(n.id);
+                        setNotice(
+                          r.ok ? (n.running ? "Timer paused." : "Timer started.") : r.error,
+                        );
                         window.dispatchEvent(new Event(TASK_CHANGED_EVENT));
                         const fresh = await loadNotifications();
                         if (fresh.ok) setData(fresh.data);
-                      })
-                    }
+                      });
+                    }}
                   >
-                    <Play aria-hidden className="size-3" />
-                    Start timer<span className="sr-only"> for: {n.title}</span>
+                    {n.running ? (
+                      <>
+                        <Pause aria-hidden className="size-3" />
+                        Running · Pause timer
+                      </>
+                    ) : (
+                      <>
+                        <Play aria-hidden className="size-3" />
+                        Start timer
+                      </>
+                    )}
+                    <span className="sr-only"> for: {n.title}</span>
                   </DropdownMenuItem>
                 )}
               </div>

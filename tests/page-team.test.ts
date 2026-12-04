@@ -14,6 +14,7 @@ import { addPageAssignee, assignPageRole, removePageAssignee } from "@/server/se
 import { ValidationError } from "@/server/services/errors";
 import { transitionPage } from "@/server/services/gates";
 import { getPageDetail, listPages } from "@/server/services/pages";
+import { addProjectMember, listProjectMembers } from "@/server/services/projects";
 import { getStageWork, listMyWork, startTimer } from "@/server/services/timers";
 import { makeOrg, makePage, makeProject, makeUser } from "./fixtures";
 
@@ -141,5 +142,24 @@ describe("a PM who is also the page's developer", () => {
       where: and(eq(workItemSession.pageId, p.id), isNull(workItemSession.endedAt)),
     });
     expect(s?.userId).toBe(pmDev.userId);
+  });
+});
+
+describe("an org admin who also develops on a project", () => {
+  it("can be added as the project's developer, then takes the slot and the timer", async () => {
+    const admin = await makeUser(orgId, "org_admin");
+    const before = await listProjectMembers(pm, projectId);
+    expect(before.candidates.some((c) => c.userId === admin.userId)).toBe(true);
+
+    await addProjectMember(pm, projectId, admin.userId, "developer");
+    expect(await myProjectRole(admin, projectId)).toBe("developer");
+
+    const p = await makePage(orgId, projectId, { stage: "development" });
+    await assignPageRole(pm, p.id, "developer", admin.userId);
+    expect((await getStageWork(admin, await projectCtx(admin, projectId), p.id)).canTime).toBe(
+      true,
+    );
+    await startTimer(admin, { kind: "stage", pageId: p.id });
+    expect((await listMyWork(admin)).some((w) => w.pageId === p.id)).toBe(true);
   });
 });

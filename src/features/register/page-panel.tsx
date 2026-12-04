@@ -1020,6 +1020,15 @@ function OwnerPicker({
 
 const ADD_ANOTHER = "__add__";
 
+/** "Name", or "Name (email)" when someone else in the list has the same name. */
+function personLabel(
+  p: { id: string; name: string; email?: string },
+  all: { id: string; name: string }[],
+) {
+  const twin = all.some((o) => o.id !== p.id && o.name.trim() === p.name.trim());
+  return twin && p.email ? `${p.name} (${p.email})` : p.name;
+}
+
 /** People added beside a slot's main holder, with remove buttons and an "add another" picker. */
 function AlsoOnPage({
   slot,
@@ -1032,7 +1041,7 @@ function AlsoOnPage({
 }: {
   slot: PageRoleSlot;
   extras: { id: string; name: string }[];
-  options: { id: string; name: string }[];
+  options: { id: string; name: string; email?: string }[];
   canEdit: boolean;
   pending: boolean;
   onAdd: (userId: string) => void;
@@ -1084,7 +1093,7 @@ function AlsoOnPage({
             </SelectItem>
             {options.map((o) => (
               <SelectItem key={o.id} value={o.id}>
-                {o.name}
+                {personLabel(o, options)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -1183,7 +1192,7 @@ function TeamSlots({
                         <SelectItem value={UNASSIGNED}>Unassigned</SelectItem>
                         {options.map((o) => (
                           <SelectItem key={o.id} value={o.id}>
-                            {o.name}
+                            {personLabel(o, options)}
                             {o.isLead ? (
                               <span className="text-ink-muted"> · {LEAD_LABEL[slot]}</span>
                             ) : null}
@@ -2560,7 +2569,9 @@ function StageWorkBar({
       {!work.canTime && work.stage && (
         <p className="text-xs text-ink-muted">
           {work.holderName
-            ? `Only ${work.holderName}, who is on this stage, can start this timer.`
+            ? work.holderName.includes(", ")
+              ? `Only ${work.holderName.replace(/, ([^,]*)$/, " and $1")}, who are on this stage, can start this timer.`
+              : `Only ${work.holderName}, who is on this stage, can start this timer.`
             : `No one is on this stage yet. Assign someone to time ${lowerLabel(work.label ?? "")} work.`}
         </p>
       )}

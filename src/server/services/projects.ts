@@ -244,7 +244,9 @@ export async function listProjectMembers(ctx: Ctx, projectId: string) {
       (m) =>
         staffRoles.length > 0 &&
         !inProject.has(m.userId) &&
-        !orgWide.includes(m) &&
+        // Org admins and PMs see every project anyway, but can also take a discipline here
+        // (e.g. a PM who also develops this site) — only people who staff the project add them.
+        (!orgWide.includes(m) || !leadOnly) &&
         (!leadOnly || staffRoles.includes(m.role as Role)),
     ),
     can: { manage, assignTeam, staffRoles, documents: can(scoped, "document:write") },

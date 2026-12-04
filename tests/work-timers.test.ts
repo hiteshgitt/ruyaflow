@@ -9,7 +9,7 @@ import { NotFoundError, ValidationError } from "@/server/services/errors";
 import { transitionPage } from "@/server/services/gates";
 import { getProjectTime } from "@/server/services/time";
 import { deliverEmail } from "@/server/services/notification-email";
-import { emailWorthy } from "@/server/services/notifications";
+import { emailWorthy, listMyNotifications } from "@/server/services/notifications";
 import { deliverPush, removePushSubscription, savePushSubscription } from "@/server/services/push";
 import {
   addMissedTime,
@@ -98,6 +98,13 @@ describe("work handed over: notices with a one-click timer", () => {
     expect(running?.title).toMatch(/^Development · /);
     const read = await noticeFor(dev.userId, "page.sent_back");
     expect(read?.readAt).toBeInstanceOf(Date);
+
+    // The bell now offers Pause for that notice instead of a second start.
+    const isRunning = async () =>
+      (await listMyNotifications(dev)).rows.find((r) => r.id === n?.id)?.running;
+    expect(await isRunning()).toBe(true);
+    await pauseTimer(dev, { kind: "stage", pageId: p.id });
+    expect(await isRunning()).toBe(false);
 
     // Nobody else can use that notice.
     await expect(startFromNotification(qa, n?.id ?? "")).rejects.toBeInstanceOf(NotFoundError);

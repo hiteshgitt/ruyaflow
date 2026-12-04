@@ -53,6 +53,7 @@ export async function slotCandidates(ctx: Ctx, projectId: string) {
     .select({
       id: user.id,
       name: user.name,
+      email: user.email,
       image: user.image,
       role: projectMember.role,
       isLead: projectMember.isLead,

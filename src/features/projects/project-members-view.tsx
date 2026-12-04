@@ -134,7 +134,8 @@ export function ProjectMembersView({
             Access through their organization role
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
-            Org admins and project managers reach every project.
+            Org admins and project managers reach every project. To have one of them also design,
+            develop or test here, add them above with that role.
           </p>
           <ul className="mt-3 flex flex-col divide-y rounded-2xl border bg-surface">
             {data.orgWide.map((m) => (
