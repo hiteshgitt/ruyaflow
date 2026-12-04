@@ -30,6 +30,7 @@ export {
   startTimer,
   startWorkItem,
   stopIdleSessions,
+  warnIdleSessions,
   type RunningTask,
   type TimerTarget,
 } from "./timers";

@@ -14,10 +14,11 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || "RuyaFlow", {
       body: data.body || "",
-      tag: data.id || undefined,
+      tag: data.tag || data.id || undefined,
+      renotify: Boolean(data.tag),
       data: { id: data.id || null, href: data.href || "/", canStart },
-      // Work handed over stays on screen until the person acts on it.
-      requireInteraction: canStart,
+      // Work handed over, and idle warnings, stay on screen until the person acts on them.
+      requireInteraction: canStart || Boolean(data.sticky),
       actions: canStart
         ? [
             { action: "start", title: "Start timer" },

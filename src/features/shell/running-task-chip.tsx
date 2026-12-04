@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, PictureInPicture2 } from "lucide-react";
+import { BellOff, ChevronDown, PictureInPicture2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { createPortal } from "react-dom";
@@ -24,7 +24,11 @@ import {
 import { loadNotifications, markRead } from "@/features/notifications/actions";
 import { sendHeartbeat } from "@/features/register/actions";
 import { loadMyWork, pauseWork, startWork } from "@/features/timer/actions";
-import { showLocalNotice } from "@/features/timer/push-client";
+import {
+  desktopAlertState,
+  enableDesktopAlerts,
+  showLocalNotice,
+} from "@/features/timer/push-client";
 import {
   HEARTBEAT_INTERVAL_MS,
   IDLE_DETECT_THRESHOLD_MS,
@@ -119,6 +123,11 @@ export function RunningTaskChip() {
   const [away, setAway] = useState(false);
   const warned = useRef(false);
   const shownStops = useRef(new Set<string>());
+  const alerting = away || stopped !== null;
+  const [alerts, setAlerts] = useState<"unsupported" | "blocked" | "on" | "off">("unsupported");
+  useEffect(() => {
+    void desktopAlertState().then(setAlerts);
+  }, []);
 
   /** The timer vanished without the person pausing it: if it was the idle stop, say so. */
   const checkIdleStop = useCallback(async () => {
@@ -306,7 +315,7 @@ export function RunningTaskChip() {
 
   // Tab icon: green play dot while a timer runs, orange dot while reminding.
   useEffect(() => {
-    const state = task ? "running" : nudging ? "nudge" : null;
+    const state = alerting ? "nudge" : task ? "running" : nudging ? "nudge" : null;
     if (!state) return;
     const link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
     if (!link) return;
@@ -324,10 +333,9 @@ export function RunningTaskChip() {
     return () => {
       link.href = original;
     };
-  }, [task, nudging]);
+  }, [task, nudging, alerting]);
 
   // Blink the tab title while away or after an idle stop, so it shows from any other tab.
-  const alerting = away || stopped !== null;
   useEffect(() => {
     if (!alerting) return;
     const original = document.title;
@@ -343,15 +351,11 @@ export function RunningTaskChip() {
     };
   }, [alerting, stopped]);
 
-  useEffect(() => {
-    if (!task || typeof Notification === "undefined") return;
-    if (Notification.permission === "default") void Notification.requestPermission();
-  }, [task]);
-
   const run = (fn: () => Promise<{ ok: boolean; error?: string }>) => {
-    // Asked inside the click, so the browser shows the prompt (needed for alerts over other apps).
-    if (typeof Notification !== "undefined" && Notification.permission === "default")
-      void Notification.requestPermission();
+    // Inside the click, so the browser shows its prompt: turns on desktop alerts (over other apps
+    // and browsers, even with RuyaFlow closed) the first time someone starts or pauses a timer.
+    if (alerts === "off")
+      void enableDesktopAlerts().then(async () => setAlerts(await desktopAlertState()));
     start(async () => {
       setError(null);
       const r = await fn();
@@ -447,6 +451,32 @@ export function RunningTaskChip() {
       <PictureInPicture2 aria-hidden className="size-3.5" />
     </Button>
   ) : null;
+
+  // Without desktop alerts, warnings only show inside this tab — keep that visible.
+  const alertsButton =
+    alerts === "off" || alerts === "blocked" ? (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 shrink-0 gap-1 px-2 text-status-negative"
+        title={
+          alerts === "blocked"
+            ? "Notifications are blocked: click the lock icon in the address bar → Notifications → Allow, then refresh."
+            : "Get idle warnings and hand-overs on your desktop, even in other apps or with RuyaFlow closed."
+        }
+        disabled={alerts === "blocked"}
+        onClick={() =>
+          void enableDesktopAlerts().then(async (err) => {
+            setError(err);
+            setAlerts(await desktopAlertState());
+          })
+        }
+      >
+        <BellOff aria-hidden className="size-3.5" />
+        {alerts === "blocked" ? "Alerts blocked" : "Turn on alerts"}
+      </Button>
+    ) : null;
 
   const floating = pip
     ? createPortal(
@@ -645,6 +675,7 @@ export function RunningTaskChip() {
           </span>
           {workMenu("Start")}
           {floatingButton}
+          {alertsButton}
         </div>
         {error && (
           <span
@@ -711,6 +742,7 @@ export function RunningTaskChip() {
         </Button>
         {workMenu("Switch")}
         {floatingButton}
+        {alertsButton}
         <Button type="button" variant="ghost" size="sm" className="h-7 shrink-0 px-2" asChild>
           <Link href={`/projects/${task.projectId}?page=${task.pageId}`}>Open</Link>
         </Button>

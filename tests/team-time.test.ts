@@ -11,7 +11,12 @@ import {
   teamTimeProjects,
 } from "@/server/services/team-time";
 import { exportProjectTime } from "@/server/services/time-export";
-import { stopIdleSessions, startTimer } from "@/server/services/timers";
+import {
+  idleWarnAfterMs,
+  stopIdleSessions,
+  startTimer,
+  warnIdleSessions,
+} from "@/server/services/timers";
 import { idleStopMs } from "@/lib/time";
 import { makeOrg, makePage, makeProject, makeUser } from "./fixtures";
 
@@ -155,6 +160,44 @@ describe("idle stop setting", () => {
       where: (n, { and: a, eq: e }) => a(e(n.userId, d.userId), e(n.kind, "timer.idle_stop")),
     });
     expect(notice?.body).toContain("No activity for 1 minute,");
+  });
+});
+
+describe("idle warning before the stop", () => {
+  it("warns once per quiet spell, then the stop follows", async () => {
+    expect(idleWarnAfterMs(30 * MIN)).toBe(25 * MIN);
+    expect(idleWarnAfterMs(MIN)).toBe(30_000);
+
+    process.env.IDLE_STOP_MINUTES = "30";
+    const d = await makeUser(orgId, "designer");
+    await join(d, "designer");
+    const p = await makePage(orgId, projectId, { stage: "design", designerId: d.userId });
+    await startTimer(d, { kind: "stage", pageId: p.id });
+    const now = new Date();
+    const quietFor = async (ms: number) =>
+      db
+        .update(workItemSession)
+        .set({
+          startedAt: new Date(now.getTime() - 40 * MIN),
+          lastAliveAt: new Date(now.getTime() - ms),
+        })
+        .where(eq(workItemSession.pageId, p.id));
+    const scope = { organizationId: orgId, userId: d.userId };
+
+    await quietFor(10 * MIN);
+    expect(await warnIdleSessions(now, scope)).toBe(0);
+    await quietFor(26 * MIN);
+    expect(await warnIdleSessions(now, scope)).toBe(1);
+    expect(await warnIdleSessions(now, scope)).toBe(0);
+    const n = await db.query.notification.findFirst({
+      where: (x, { and: a, eq: e }) => a(e(x.userId, d.userId), e(x.kind, "timer.idle_warning")),
+    });
+    expect(n?.title).toBe("Are you still working?");
+    expect(n?.body).toContain("stops in about 4 min");
+
+    await quietFor(31 * MIN);
+    expect(await warnIdleSessions(now, scope)).toBe(0);
+    expect(await stopIdleSessions(now, scope)).toBe(1);
   });
 });
 

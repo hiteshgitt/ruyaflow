@@ -113,6 +113,9 @@ export async function deliverPush(notificationIds: string[], send: Sender = defa
       body: n.body,
       href: n.href ?? "/",
       canStart: n.startTarget !== null,
+      // Idle warnings and stops stay on screen, and replace each other instead of piling up.
+      sticky: n.kind.startsWith("timer.idle"),
+      tag: n.kind.startsWith("timer.idle") ? "ruyaflow-idle" : null,
     });
     for (const s of subs) {
       try {

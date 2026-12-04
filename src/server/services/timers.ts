@@ -660,6 +660,72 @@ export async function recordHeartbeat(
  * Stop every open session with no sign of life for IDLE_STOP_MS, ending it at that last sign.
  * Runs every minute from the job worker, and lazily for one user on their next request.
  */
+/** When to warn before the idle stop: 5 min ahead for long limits, halfway for short ones. */
+export function idleWarnAfterMs(idleMs = idleStopMs()) {
+  return idleMs >= 10 * 60_000 ? idleMs - 5 * 60_000 : Math.floor(idleMs / 2);
+}
+
+/**
+ * "Are you still working?" — sent (with a desktop push) to people whose running timer has had no
+ * activity for a while but isn't stopped yet. Once per quiet spell: a new warning needs new activity.
+ */
+export async function warnIdleSessions(
+  now = new Date(),
+  scope?: { organizationId: string; userId: string },
+) {
+  const idleMs = idleStopMs();
+  const warnFrom = new Date(now.getTime() - idleWarnAfterMs(idleMs));
+  const stopAt = new Date(now.getTime() - idleMs);
+  const alive = sql`coalesce(${workItemSession.lastAliveAt}, ${workItemSession.startedAt})`;
+  const quiet = await db
+    .select({
+      id: workItemSession.id,
+      organizationId: workItemSession.organizationId,
+      userId: workItemSession.userId,
+      pageId: workItemSession.pageId,
+      aliveAt: sql<Date>`${alive}`.mapWith((v: string | Date) => new Date(v)),
+    })
+    .from(workItemSession)
+    .where(
+      and(
+        isNull(workItemSession.endedAt),
+        sql`${alive} < ${warnFrom.toISOString()}::timestamptz`,
+        sql`${alive} >= ${stopAt.toISOString()}::timestamptz`,
+        scope ? eq(workItemSession.organizationId, scope.organizationId) : undefined,
+        scope ? eq(workItemSession.userId, scope.userId) : undefined,
+      ),
+    );
+  let warned = 0;
+  for (const q of quiet) {
+    const done = await db.transaction(async (tx) => {
+      const already = await tx.query.notification.findFirst({
+        columns: { id: true },
+        where: and(
+          eq(notification.organizationId, q.organizationId),
+          eq(notification.userId, q.userId),
+          eq(notification.kind, "timer.idle_warning"),
+          gt(notification.createdAt, q.aliveAt),
+        ),
+      });
+      if (already) return false;
+      const p = await tx.query.page.findFirst({
+        columns: { id: true, projectId: true, key: true },
+        where: and(eq(page.id, q.pageId), eq(page.organizationId, q.organizationId)),
+      });
+      const left = Math.max(1, Math.round((q.aliveAt.getTime() + idleMs - now.getTime()) / 60_000));
+      await notify(tx, { organizationId: q.organizationId, userId: "" }, [q.userId], {
+        kind: "timer.idle_warning",
+        title: "Are you still working?",
+        body: `No activity on your computer. Your timer on ${p?.key ?? "your work"} stops in about ${left} min unless you're back.`,
+        href: p ? `/projects/${p.projectId}?page=${p.id}` : null,
+      });
+      return true;
+    });
+    if (done) warned += 1;
+  }
+  return warned;
+}
+
 export async function stopIdleSessions(
   now = new Date(),
   scope?: { organizationId: string; userId: string },
