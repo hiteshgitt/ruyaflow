@@ -13,7 +13,12 @@ import {
   workItem,
 } from "@/server/db/schema";
 import { recordApproval, recordArtifactVersion } from "@/server/services/approvals";
-import { assignPageRole, setProjectLead } from "@/server/services/assignments";
+import {
+  addPageAssignee,
+  assignPageRole,
+  removePageAssignee,
+  setProjectLead,
+} from "@/server/services/assignments";
 import {
   addProjectDocuments,
   listProjectDocuments,
@@ -349,6 +354,15 @@ describe("tenant isolation: work timers and desktop push", () => {
       .returning();
     await expect(startFromNotification(a, n?.id ?? "")).rejects.toBeInstanceOf(NotFoundError);
     expect((await listMyWork(a)).some((w) => w.pageId === pg.id)).toBe(false);
+  });
+
+  it("can't add or remove extra people on another org's page", async () => {
+    await expect(addPageAssignee(a, bPageId, "developer", a.userId)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(removePageAssignee(a, bPageId, "developer", b.userId)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
   });
 
   it("push subscriptions are per org and user", async () => {

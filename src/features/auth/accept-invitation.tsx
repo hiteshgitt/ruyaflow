@@ -23,7 +23,9 @@ export function AcceptInvitation({
   signedInAs,
   emailVerified,
   hasAccount,
+  google = false,
 }: {
+  google?: boolean;
   invitation: Invitation;
   signedInAs: string | null;
   emailVerified: boolean;
@@ -90,6 +92,7 @@ export function AcceptInvitation({
         {intro}
         <SignInForm
           invite={{ email: invitation.email, hasAccount, callbackURL, onAuthenticated: accept }}
+          google={google}
         />
         {error && (
           <div className="mt-4">

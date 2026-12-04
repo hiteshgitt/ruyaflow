@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, ExternalLink, Sparkles, User } from "lucide-react";
+import { Bot, ExternalLink, Sparkles, User, X } from "lucide-react";
 import Link from "next/link";
 import { useQueryState } from "nuqs";
 import { useRouter } from "next/navigation";
@@ -88,7 +88,7 @@ import {
 } from "@/lib/time";
 import { TASK_CHANGED_EVENT } from "@/features/shell/running-task-chip";
 import { addMissed, pauseWork, startWork } from "@/features/timer/actions";
-import { assignPageRole } from "@/features/projects/actions";
+import { addPageAssignee, assignPageRole, removePageAssignee } from "@/features/projects/actions";
 import { LEAD_LABEL, PAGE_ROLE_SLOTS, type PageRoleSlot, SLOT_LABEL, stageSlot } from "@/lib/team";
 import { SourceTip } from "./cells";
 import { selectedPageParam } from "./search-params";
@@ -251,6 +251,7 @@ function PanelBody({ detail, onChanged }: { detail: PageDetail; onChanged: () =>
             projectId={page.projectId}
             stage={page.stage}
             team={detail.team}
+            also={detail.alsoOnPage}
             candidates={detail.teamCandidates}
             assignable={can.assignSlots}
             slots={PAGE_ROLE_SLOTS.filter((s) => s !== "seo" || seoInScope)}
@@ -1017,12 +1018,89 @@ function OwnerPicker({
   );
 }
 
+const ADD_ANOTHER = "__add__";
+
+/** People added beside a slot's main holder, with remove buttons and an "add another" picker. */
+function AlsoOnPage({
+  slot,
+  extras,
+  options,
+  canEdit,
+  pending,
+  onAdd,
+  onRemove,
+}: {
+  slot: PageRoleSlot;
+  extras: { id: string; name: string }[];
+  options: { id: string; name: string }[];
+  canEdit: boolean;
+  pending: boolean;
+  onAdd: (userId: string) => void;
+  onRemove: (userId: string) => void;
+}) {
+  const label = lowerLabel(SLOT_LABEL[slot]);
+  if (extras.length === 0 && (!canEdit || options.length === 0)) return null;
+  return (
+    <div className="mt-1.5 flex flex-col gap-1.5">
+      {extras.length > 0 && (
+        <ul aria-label={`Also ${label} on this page`} className="flex flex-wrap gap-1.5">
+          {extras.map((e) => (
+            <li
+              key={e.id}
+              className="inline-flex items-center gap-1 rounded-full border bg-surface-muted py-0.5 pr-1 pl-2.5 text-xs font-semibold"
+            >
+              {e.name}
+              {canEdit && (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => onRemove(e.id)}
+                  aria-label={`Remove ${e.name} as ${label}`}
+                  className="grid size-5 place-items-center rounded-full text-ink-muted hover:bg-surface hover:text-ink focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none"
+                >
+                  <X aria-hidden className="size-3" />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canEdit && options.length > 0 && (
+        <Select
+          value={ADD_ANOTHER}
+          onValueChange={(v) => v !== ADD_ANOTHER && onAdd(v)}
+          disabled={pending}
+        >
+          <SelectTrigger
+            size="sm"
+            aria-label={`Add another ${label}`}
+            className="h-7 w-fit gap-1 rounded-full border-dashed text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ADD_ANOTHER} disabled>
+              + Add another {label}
+            </SelectItem>
+            {options.map((o) => (
+              <SelectItem key={o.id} value={o.id}>
+                {o.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </div>
+  );
+}
+
 /** Designer, developer, QA (and SEO) on this page. PM/BA fill any slot; a lead fills their own. */
 function TeamSlots({
   pageId,
   projectId,
   stage,
   team,
+  also,
   candidates,
   assignable,
   slots,
@@ -1032,6 +1110,7 @@ function TeamSlots({
   projectId: string;
   stage: Stage;
   team: NonNullable<PageDetail["team"]>;
+  also: PageDetail["alsoOnPage"];
   candidates: NonNullable<PageDetail["teamCandidates"]>;
   assignable: PageRoleSlot[];
   slots: PageRoleSlot[];
@@ -1049,6 +1128,17 @@ function TeamSlots({
         slot,
         userId: value === UNASSIGNED ? null : value,
       });
+      if (!res.ok) return setError(res.error);
+      await onChanged();
+    });
+  }
+
+  function extra(slot: PageRoleSlot, userId: string, add: boolean) {
+    setError(null);
+    start(async () => {
+      const res = add
+        ? await addPageAssignee({ pageId, slot, userId })
+        : await removePageAssignee({ pageId, slot, userId });
       if (!res.ok) return setError(res.error);
       await onChanged();
     });
@@ -1101,6 +1191,17 @@ function TeamSlots({
                         ))}
                       </SelectContent>
                     </Select>
+                    <AlsoOnPage
+                      slot={slot}
+                      extras={also?.[slot] ?? []}
+                      options={people.filter(
+                        (c) => c.id !== who?.id && !(also?.[slot] ?? []).some((e) => e.id === c.id),
+                      )}
+                      canEdit
+                      pending={pending}
+                      onAdd={(uid) => extra(slot, uid, true)}
+                      onRemove={(uid) => extra(slot, uid, false)}
+                    />
                     <Link
                       href={`/projects/${projectId}/members`}
                       className="mt-1 inline-block text-xs font-semibold text-ink-muted underline underline-offset-4 hover:text-ink"
@@ -1119,7 +1220,18 @@ function TeamSlots({
                     </Link>
                   </p>
                 ) : (
-                  <OwnerCell owner={who} />
+                  <>
+                    <OwnerCell owner={who} />
+                    <AlsoOnPage
+                      slot={slot}
+                      extras={also?.[slot] ?? []}
+                      options={[]}
+                      canEdit={false}
+                      pending={pending}
+                      onAdd={() => {}}
+                      onRemove={() => {}}
+                    />
+                  </>
                 )}
               </dd>
             </div>

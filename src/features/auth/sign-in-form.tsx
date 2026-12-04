@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/password-input";
 import { Field } from "@/components/field";
 import { authClient } from "@/lib/auth-client";
+import { GoogleButton } from "./google-button";
 
 const schema = z
   .object({
@@ -30,6 +31,10 @@ const schema = z
 type Values = z.infer<typeof schema>;
 
 type Props = {
+  /** Show "Continue with Google" (the server has a Google OAuth client). */
+  google?: boolean;
+  /** An error to show on arrival, e.g. after a failed Google sign-in. */
+  initialError?: string | null;
   /** Invitation flow: email is fixed to the invited address and success hands off to the caller. */
   invite?: {
     email: string;
@@ -39,9 +44,9 @@ type Props = {
   };
 };
 
-export function SignInForm({ invite }: Props) {
+export function SignInForm({ invite, google = false, initialError = null }: Props) {
   const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -89,7 +94,17 @@ export function SignInForm({ invite }: Props) {
             : "Then set up your agency workspace."}
       </p>
 
-      <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="mt-8 flex flex-col gap-5">
+      {google && (
+        <GoogleButton
+          callbackURL={invite?.callbackURL ?? "/projects"}
+          newUserCallbackURL={invite?.callbackURL ?? "/onboarding"}
+        />
+      )}
+      <form
+        noValidate
+        onSubmit={form.handleSubmit(onSubmit)}
+        className={`${google ? "mt-4" : "mt-8"} flex flex-col gap-5`}
+      >
         {mode === "sign-up" && (
           <Field id="name" label="Name" error={errors.name?.message}>
             <Input

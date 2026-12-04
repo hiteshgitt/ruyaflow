@@ -36,6 +36,7 @@ import type {
 } from "@/server/db/schema/enums";
 import { cancelEstimateWarningJob, scheduleEstimateWarning } from "@/server/jobs/boss";
 import { projectCtx } from "./access";
+import { extraHolders, myExtraPages, slotHolders } from "./page-team";
 import { recordAudit } from "./audit";
 import { NotFoundError, ValidationError } from "./errors";
 import { notify } from "./notifications";
@@ -177,7 +178,8 @@ async function resolveTarget(
   const slot = STAGE_SLOT[p.stage];
   const holder = p[PAGE_SLOT_FIELD[slot]];
   const role = STAGE_ROLE[p.stage];
-  if (holder !== ctx.userId) {
+  const extra = slot === "owner" ? [] : await extraHolders(tx, ctx.organizationId, p.id, slot);
+  if (holder !== ctx.userId && !extra.includes(ctx.userId)) {
     // Someone with the same discipline on the project may help (e.g. a second designer).
     const sameRole = role
       ? await tx.query.projectMember.findFirst({
@@ -938,6 +940,15 @@ export type MyWorkItem = {
 export async function listMyWork(ctx: Ctx, limit = 12): Promise<MyWorkItem[]> {
   const me = ctx.userId;
   const org = ctx.organizationId;
+  // Pages where I was added beside the main holder, in the stage that slot works.
+  const extras = await myExtraPages(org, me);
+  const extraIn = (
+    stage: "design" | "development" | "qa",
+    slot: "designer" | "developer" | "qa",
+  ) => {
+    const ids = extras.filter((e) => e.slot === slot).map((e) => e.pageId);
+    return ids.length ? and(eq(page.stage, stage), inArray(page.id, ids)) : undefined;
+  };
   const [stages, bugs, tasks] = await Promise.all([
     db
       .select({
@@ -956,6 +967,9 @@ export async function listMyWork(ctx: Ctx, limit = 12): Promise<MyWorkItem[]> {
             and(eq(page.stage, "development"), eq(page.developerId, me)),
             and(eq(page.stage, "qa"), eq(page.qaId, me)),
             and(eq(page.stage, "internal_review"), eq(page.ownerId, me)),
+            extraIn("design", "designer"),
+            extraIn("development", "developer"),
+            extraIn("qa", "qa"),
           ),
         ),
       )
@@ -1116,13 +1130,37 @@ export async function getStageWork(ctx: Ctx, scoped: Ctx, pageId: string) {
     .orderBy(asc(workItemSession.startedAt));
   if (!isTimedStage(p.stage))
     return { stage: null, label: null, canTime: false, holderName: null, sessions };
-  const holder = p[PAGE_SLOT_FIELD[STAGE_SLOT[p.stage]]];
+  const slot = STAGE_SLOT[p.stage];
+  const holder = p[PAGE_SLOT_FIELD[slot]];
   const role = STAGE_ROLE[p.stage];
-  const canTime = holder === ctx.userId || (role !== null && scoped.role === role);
-  const holderName = holder
-    ? ((await db.query.user.findFirst({ where: eq(user.id, holder), columns: { name: true } }))
-        ?.name ?? null)
-    : null;
+  const holders =
+    slot === "owner"
+      ? holder
+        ? [holder]
+        : []
+      : await slotHolders(db, ctx.organizationId, p.id, slot, holder);
+  // Same rule as starting the timer: a holder, or a project member of the stage's discipline.
+  const sameRole =
+    role !== null &&
+    (scoped.role === role ||
+      !!(await db.query.projectMember.findFirst({
+        columns: { id: true },
+        where: and(
+          eq(projectMember.organizationId, ctx.organizationId),
+          eq(projectMember.projectId, p.projectId),
+          eq(projectMember.userId, ctx.userId),
+          eq(projectMember.role, role),
+        ),
+      })));
+  const canTime = holders.includes(ctx.userId) || sameRole;
+  const names = holders.length
+    ? await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, holders))
+    : [];
+  const holderName =
+    holders
+      .map((id) => names.find((n) => n.id === id)?.name)
+      .filter((n): n is string => !!n)
+      .join(", ") || null;
   return { stage: p.stage, label: STAGE_WORK_LABEL[p.stage], canTime, holderName, sessions };
 }
 

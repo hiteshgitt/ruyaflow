@@ -3,10 +3,10 @@ import Link from "next/link";
 import { StatusChip } from "@/components/status-chip";
 import { severityChip } from "@/lib/defects";
 import { roleLabel } from "@/lib/roles";
-import { isPageRoleSlot } from "@/lib/team";
+import { PAGE_ROLE_SLOTS, isPageRoleSlot } from "@/lib/team";
 import { myNextSteps } from "@/lib/workflow";
 import type { Ctx } from "@/server/auth/permissions";
-import type { DefectStatus } from "@/server/db/schema/enums";
+import type { DefectStatus, Role } from "@/server/db/schema/enums";
 import type { DefectRow } from "@/server/services/defects";
 import type { RegisterRow } from "@/server/services/pages";
 
@@ -20,33 +20,53 @@ const TO_RETEST = new Set<DefectStatus>(["fixed", "retest"]);
  */
 export function YourWork({
   ctx,
+  projectRole = null,
   projectId,
   rows,
   bugs,
 }: {
   ctx: Ctx;
+  /** The viewer's discipline on this project (e.g. a PM who is also a developer here). */
+  projectRole?: Role | null;
   projectId: string;
   rows: RegisterRow[];
   bugs: DefectRow[];
 }) {
-  // Once a lead has put someone on a page for your discipline, it's theirs, not the whole team's.
-  const slot = isPageRoleSlot(ctx.role) ? ctx.role : null;
-  const steps = rows
-    .filter((r) => !slot || !r.assigned?.[slot] || r.assigned[slot] === ctx.userId)
-    .flatMap((r) =>
-      myNextSteps(r.nextSteps, ctx.role, r.owner?.id === ctx.userId).map((s) => ({
-        row: r,
-        step: s,
-      })),
+  const me = ctx.userId;
+  const myRoles = [...new Set<Role>([ctx.role, ...(projectRole ? [projectRole] : [])])];
+  const steps = rows.flatMap((r) => {
+    // Slots I carry on this page: main holder or added beside them.
+    const held = PAGE_ROLE_SLOTS.filter(
+      (s) => r.assigned?.[s] === me || (r.alsoAssigned?.[s] ?? []).includes(me),
     );
-  const bugItems =
-    ctx.role === "developer"
-      ? bugs.filter((b) => b.assigneeId === ctx.userId && TO_FIX.has(b.status))
-      : ctx.role === "qa"
-        ? bugs.filter((b) => TO_RETEST.has(b.status))
-        : [];
+    const roles = new Set<Role>(held);
+    for (const role of myRoles) {
+      // Once a lead has put someone on a page for your discipline, it's theirs, not the whole team's.
+      if (isPageRoleSlot(role)) {
+        if (!r.assigned?.[role] || held.includes(role)) roles.add(role);
+      } else roles.add(role);
+    }
+    const isOwner = r.owner?.id === me;
+    const seen = new Set<string>();
+    return [...roles].flatMap((role) =>
+      myNextSteps(r.nextSteps, role, isOwner)
+        .filter((st) => !seen.has(st.code) && seen.add(st.code))
+        .map((step) => ({ row: r, step })),
+    );
+  });
+  const isDev = myRoles.includes("developer");
+  const isQa = myRoles.includes("qa");
+  const bugItems = bugs.filter(
+    (b) =>
+      (isDev && b.assigneeId === me && TO_FIX.has(b.status)) || (isQa && TO_RETEST.has(b.status)),
+  );
   const bugHeading =
-    ctx.role === "qa" ? "Fixed bugs waiting for your retest" : "Bugs assigned to you";
+    isQa && !isDev
+      ? "Fixed bugs waiting for your retest"
+      : isQa
+        ? "Bugs to fix or retest"
+        : "Bugs assigned to you";
+  const asLabel = myRoles.map((r) => roleLabel(r)).join(" · ");
 
   return (
     <section
@@ -54,7 +74,7 @@ export function YourWork({
       className="mb-4 rounded-2xl border border-border bg-surface p-4"
     >
       <h2 id="your-work" className="text-sm font-bold">
-        Your work <span className="font-medium text-ink-muted">· as {roleLabel(ctx.role)}</span>
+        Your work <span className="font-medium text-ink-muted">· as {asLabel}</span>
       </h2>
       {steps.length === 0 && bugItems.length === 0 ? (
         <p className="mt-1 text-sm text-ink-muted">

@@ -38,6 +38,7 @@ import {
   stageEnum,
   visibilityEnum,
   workItemTypeEnum,
+  pageSlotEnum,
 } from "./enums";
 
 const userRef = () => text().references(() => user.id, { onDelete: "set null" });
@@ -456,6 +457,28 @@ export type TimerTargetJson =
  * A browser's Web Push subscription, so notices reach the desktop with RuyaFlow closed.
  * One row per browser endpoint; dead endpoints (404/410) are deleted on send.
  */
+/**
+ * Extra people on a page beside the slot's main holder (page.developerId etc.), e.g. two
+ * developers on one page. They get the same hand-over notices and can time the stage.
+ */
+export const pageAssignee = pgTable(
+  "page_assignee",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    pageId: text()
+      .notNull()
+      .references(() => page.id, { onDelete: "cascade" }),
+    slot: pageSlotEnum().notNull(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    addedById: text().references(() => user.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex().on(t.pageId, t.slot, t.userId), index().on(t.organizationId, t.userId)],
+);
+
 export const pushSubscription = pgTable(
   "push_subscription",
   {

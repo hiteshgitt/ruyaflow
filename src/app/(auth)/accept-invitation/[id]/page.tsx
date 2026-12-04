@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { Suspense } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AcceptInvitation } from "@/features/auth/accept-invitation";
-import { auth } from "@/server/auth";
+import { auth, googleConfigured } from "@/server/auth";
 import { db } from "@/server/db";
 import { user } from "@/server/db/schema";
 import { previewInvitation } from "@/server/services/team";
@@ -62,6 +62,7 @@ async function Invitation({ params }: { params: Promise<{ id: string }> }) {
       signedInAs={session?.user.email ?? null}
       emailVerified={session?.user.emailVerified ?? false}
       hasAccount={!!existing}
+      google={googleConfigured()}
     />
   );
 }

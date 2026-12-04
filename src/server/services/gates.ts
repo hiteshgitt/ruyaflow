@@ -12,6 +12,7 @@ import { recordAudit } from "./audit";
 import { NotFoundError, ValidationError } from "./errors";
 import { loadEvidence } from "./evidence";
 import { notify } from "./notifications";
+import { slotHolders } from "./page-team";
 import { closeOpenSessions, stageWorkLabel } from "./timers";
 
 const SLOT_FIELD = {
@@ -104,8 +105,14 @@ export async function transitionPage(
     const href = `/projects/${current.projectId}?page=${pageId}`;
     const label = `${current.key} ${current.name}`;
     if (isTimed(to)) {
-      const holder = current[SLOT_FIELD[STAGE_SLOT[to]]];
-      await notify(tx, ctx, [holder], {
+      const slot = STAGE_SLOT[to];
+      const holder = current[SLOT_FIELD[slot]];
+      // The main holder and anyone added beside them (e.g. a second developer).
+      const holders =
+        slot === "owner"
+          ? [holder]
+          : await slotHolders(tx, ctx.organizationId, pageId, slot, holder);
+      await notify(tx, ctx, holders, {
         kind: forward ? "page.stage_ready" : "page.sent_back",
         title: forward
           ? `${label} is ready for ${lowerLabel(stageWorkLabel(to))}`

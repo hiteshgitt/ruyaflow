@@ -146,4 +146,7 @@ export const leadTeamSizeEnum = pgEnum("lead_team_size", LEAD_TEAM_SIZES);
 export const sessionEndReasonEnum = pgEnum("session_end_reason", SESSION_END_REASONS);
 export const activitySourceEnum = pgEnum("activity_source", ACTIVITY_SOURCES);
 export const sessionKindEnum = pgEnum("session_kind", SESSION_KINDS);
+/** Per-page roles (mirrors PAGE_ROLE_SLOTS in lib/team). */
+export const PAGE_SLOTS = ["designer", "developer", "qa", "seo"] as const;
+export const pageSlotEnum = pgEnum("page_slot", PAGE_SLOTS);
 export type WorkItemType = (typeof WORK_ITEM_TYPES)[number];

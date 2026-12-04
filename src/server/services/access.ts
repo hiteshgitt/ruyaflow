@@ -33,3 +33,19 @@ export async function projectCtx(ctx: Ctx, projectId: string): Promise<Ctx> {
   if (!can(scoped, "project:read")) throw new NotFoundError("Project");
   return scoped;
 }
+
+/**
+ * The person's own discipline on a project (their project_member role), whatever their org
+ * role. A PM who is also this project's developer gets "developer". Null when not a member.
+ */
+export async function myProjectRole(ctx: Ctx, projectId: string): Promise<Role | null> {
+  const m = await db.query.projectMember.findFirst({
+    columns: { role: true },
+    where: and(
+      eq(projectMember.organizationId, ctx.organizationId),
+      eq(projectMember.projectId, projectId),
+      eq(projectMember.userId, ctx.userId),
+    ),
+  });
+  return m && (ROLES as readonly string[]).includes(m.role) ? (m.role as Role) : null;
+}

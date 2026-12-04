@@ -40,6 +40,7 @@ import { ownerCandidates } from "./projects";
 import { assignableSlots, slotCandidates } from "./assignments";
 import { getStageWork } from "./timers";
 import { PAGE_ROLE_SLOTS, type PageRoleSlot } from "@/lib/team";
+import { extrasByPage } from "./page-team";
 import { type PageEvidence, loadEvidence } from "./evidence";
 
 /** Client reviewers only see pages that have reached their review scope. */
@@ -175,16 +176,26 @@ export async function listPages(ctx: Ctx, projectId: string) {
     rows.map((r) => r.id),
   );
   const now = new Date();
+  const extras = clientOnly
+    ? new Map()
+    : await extrasByPage(
+        db,
+        ctx.organizationId,
+        rows.map((r) => r.id),
+      );
   return rows.flatMap((r) => {
     const e = evidence.get(r.id);
     if (!e) return [];
     const { rest, assigned } = splitAssigned(r);
+    const also: Partial<Record<PageRoleSlot, string[]>> = extras.get(r.id) ?? {};
     return [
       {
         ...rest,
         owner: r.owner?.id ? r.owner : null,
         // Who holds each discipline on the page (ids only), for "Your work". Internal only.
         assigned: clientOnly ? null : assigned,
+        // People added beside the main holder, per slot (ids only). Internal only.
+        alsoAssigned: clientOnly ? null : also,
         designUrl: e.designUrl,
         buildUrl: e.buildUrl,
         nextSteps: clientOnly ? [] : nextSteps(r.stage, e),
@@ -362,6 +373,21 @@ export async function getPageDetail(ctx: Ctx, pageId: string) {
     seo: head.seoId,
   };
   // Who is on each discipline for this page; someone who has since left the project shows by id only.
+  const extras = internal
+    ? ((await extrasByPage(db, ctx.organizationId, [pageId])).get(pageId) ?? {})
+    : {};
+  // Extra people beside the main holder (e.g. a second developer), with names.
+  const alsoOnPage = internal
+    ? (Object.fromEntries(
+        PAGE_ROLE_SLOTS.map((s) => [
+          s,
+          (extras[s] ?? []).map((id) => {
+            const p = people.find((c) => c.id === id);
+            return { id, name: p?.name ?? "Former member", image: p?.image ?? null };
+          }),
+        ]),
+      ) as Record<PageRoleSlot, { id: string; name: string; image: string | null }[]>)
+    : null;
   const team = internal
     ? (Object.fromEntries(
         PAGE_ROLE_SLOTS.map((s) => {
@@ -391,6 +417,7 @@ export async function getPageDetail(ctx: Ctx, pageId: string) {
     activity,
     owners,
     team,
+    alsoOnPage,
     teamCandidates,
     can: {
       assign,

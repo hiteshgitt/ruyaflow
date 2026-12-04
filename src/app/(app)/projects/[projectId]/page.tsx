@@ -13,7 +13,7 @@ import { YourWork } from "@/features/register/your-work";
 import { DELIVERY_UNIT, PROJECT_CATEGORY_LABEL } from "@/lib/display";
 import { can, isInternal } from "@/server/auth/permissions";
 import { getCtx } from "@/server/auth/session";
-import { projectCtx } from "@/server/services/access";
+import { myProjectRole, projectCtx } from "@/server/services/access";
 import { listDefects } from "@/server/services/defects";
 import { getProject, listPages } from "@/server/services/pages";
 import { canSeeTeamTime, listWorkingNow } from "@/server/services/team-time";
@@ -50,9 +50,12 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
   // Who is timing which page right now: PMs, BAs and team leads only.
   const working = teamTime ? await listWorkingNow(ctx, projectId) : null;
   const unit = DELIVERY_UNIT[project.category];
+  // The viewer's own discipline here, even when their org role is PM or admin.
+  const projectRole = internal ? await myProjectRole(ctx, projectId) : null;
+  const roles = [scoped.role, projectRole];
   // Only developers and QA get a bug list in "Your work"; skip the query for everyone else.
   const bugs =
-    internal && (scoped.role === "developer" || scoped.role === "qa")
+    internal && (roles.includes("developer") || roles.includes("qa"))
       ? (await listDefects(ctx, projectId)).rows
       : [];
   const kickoffHint =
@@ -126,7 +129,15 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
           </Link>
         </div>
       )}
-      {internal && <YourWork ctx={scoped} projectId={projectId} rows={rows} bugs={bugs} />}
+      {internal && (
+        <YourWork
+          ctx={scoped}
+          projectRole={projectRole}
+          projectId={projectId}
+          rows={rows}
+          bugs={bugs}
+        />
+      )}
       <RegisterTable
         rows={rows}
         internal={internal}

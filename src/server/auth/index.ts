@@ -33,6 +33,21 @@ export const auth = betterAuth({
       );
     },
   },
+  // "Continue with Google": on only when the Google OAuth client is configured on the server.
+  socialProviders: googleConfigured()
+    ? {
+        google: {
+          clientId: process.env.GOOGLE_CLIENT_ID ?? "",
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
+          prompt: "select_account",
+        },
+      }
+    : undefined,
+  account: {
+    // Google confirms the address, so a Google sign-in with an existing account's email signs
+    // into that account instead of failing or creating a second one.
+    accountLinking: { enabled: true, trustedProviders: ["google"] },
+  },
   emailVerification: {
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
@@ -84,6 +99,10 @@ export const auth = betterAuth({
     nextCookies(), // must stay last
   ],
 });
+
+export function googleConfigured() {
+  return !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+}
 
 function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

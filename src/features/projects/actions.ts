@@ -8,7 +8,9 @@ import { setProjectSeoOwner as setProjectSeoOwnerSvc } from "@/server/services/c
 import type { DuplicatePage } from "@/lib/sitemap";
 import { PAGE_ROLE_SLOTS } from "@/lib/team";
 import {
+  addPageAssignee as addPageAssigneeSvc,
   assignPageRole as assignPageRoleSvc,
+  removePageAssignee as removePageAssigneeSvc,
   setProjectLead as setProjectLeadSvc,
 } from "@/server/services/assignments";
 import { addProjectDocuments } from "@/server/services/documents";
@@ -190,6 +192,31 @@ export async function assignPageRole(
     const { ctx } = await getCtx();
     const v = parse(assignRoleInput, input);
     await assignPageRoleSvc(ctx, v.pageId, v.slot, v.userId);
+    return null;
+  });
+}
+
+const extraInput = z.object({ pageId: id, slot: z.enum(PAGE_ROLE_SLOTS), userId: id });
+
+/** Add another person beside the main designer/developer/QA/SEO on a page. */
+export async function addPageAssignee(
+  input: z.input<typeof extraInput>,
+): Promise<ActionResult<null>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    const v = parse(extraInput, input);
+    await addPageAssigneeSvc(ctx, v.pageId, v.slot, v.userId);
+    return null;
+  });
+}
+
+export async function removePageAssignee(
+  input: z.input<typeof extraInput>,
+): Promise<ActionResult<null>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    const v = parse(extraInput, input);
+    await removePageAssigneeSvc(ctx, v.pageId, v.slot, v.userId);
     return null;
   });
 }
