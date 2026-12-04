@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  lowerLabel,
   approvalChip,
   designChip,
   implementationChip,
@@ -143,5 +144,15 @@ describe("implementationChip", () => {
       tone: "positive",
       label: "All 2 tasks done · 1 excluded",
     });
+  });
+});
+
+describe("lowerLabel", () => {
+  it("keeps acronyms and lowers ordinary words", () => {
+    expect(lowerLabel("QA testing")).toBe("QA testing");
+    expect(lowerLabel("QA")).toBe("QA");
+    expect(lowerLabel("SEO lead")).toBe("SEO lead");
+    expect(lowerLabel("Developer")).toBe("developer");
+    expect(lowerLabel("Internal review")).toBe("internal review");
   });
 });

@@ -99,6 +99,13 @@
       "when": 1796307186584,
       "tag": "0013_work_timers_push",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796365084907,
+      "tag": "0014_notification_email",
+      "breakpoints": true
     }
   ]
 }

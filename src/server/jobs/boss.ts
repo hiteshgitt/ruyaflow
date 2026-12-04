@@ -9,6 +9,8 @@ import { PgBoss } from "pg-boss";
 export const ESTIMATE_WARNING_QUEUE = "work_item.estimate_warning";
 /** Desktop (Web Push) delivery of in-app notifications. */
 export const PUSH_QUEUE = "notification.push";
+/** Email for notices that hand work to someone. */
+export const EMAIL_QUEUE = "notification.email";
 /** Every minute: stop task sessions with no activity for IDLE_STOP_MS. */
 export const IDLE_STOP_QUEUE = "work_item.idle_stop";
 
@@ -32,6 +34,7 @@ export async function getBoss(): Promise<BossHandle | null> {
     await boss.createQueue(ESTIMATE_WARNING_QUEUE);
     await boss.createQueue(IDLE_STOP_QUEUE);
     await boss.createQueue(PUSH_QUEUE);
+    await boss.createQueue(EMAIL_QUEUE);
     globalForBoss.pgBoss = boss;
     return boss;
   })();
@@ -94,5 +97,22 @@ export async function queuePush(notificationIds: string[]): Promise<void> {
     });
   } catch {
     // A push is a convenience; the in-app notice is already stored.
+  }
+}
+
+/** Queue hand-over emails for freshly inserted notices (same retry-until-committed pattern). */
+export async function queueEmail(notificationIds: string[]): Promise<void> {
+  if (notificationIds.length === 0) return;
+  const boss = await getBoss();
+  if (!boss) return;
+  try {
+    await boss.send(EMAIL_QUEUE, { notificationIds } satisfies PushPayload, {
+      startAfter: 2,
+      retryLimit: 5,
+      retryDelay: 30,
+      retryBackoff: true,
+    });
+  } catch {
+    // The in-app notice is already stored; email is an extra channel.
   }
 }

@@ -439,6 +439,8 @@ export const notification = pgTable(
     readAt: timestamp({ withTimezone: true }),
     /** When the desktop push was attempted (null = not yet / no subscription). */
     pushedAt: timestamp({ withTimezone: true }),
+    /** Set once the hand-over email was sent (or claimed for sending). */
+    emailedAt: timestamp({ withTimezone: true }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index().on(t.organizationId, t.userId, t.readAt)],

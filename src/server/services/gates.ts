@@ -1,6 +1,6 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
-import { STAGE_LABEL } from "@/lib/display";
+import { STAGE_LABEL, lowerLabel } from "@/lib/display";
 import { type Criterion, evaluateGate, stageIndex, uncoveredCriteria } from "@/lib/gates";
 import { STAGE_SLOT, type TimedStage } from "@/lib/time";
 import { type Ctx, assertCan } from "@/server/auth/permissions";
@@ -108,8 +108,8 @@ export async function transitionPage(
       await notify(tx, ctx, [holder], {
         kind: forward ? "page.stage_ready" : "page.sent_back",
         title: forward
-          ? `${label} is ready for ${stageWorkLabel(to).toLowerCase()}`
-          : `${label} was sent back to ${STAGE_LABEL[to].toLowerCase()}`,
+          ? `${label} is ready for ${lowerLabel(stageWorkLabel(to))}`
+          : `${label} was sent back to ${lowerLabel(STAGE_LABEL[to])}`,
         body: forward
           ? `Start your timer when you begin.${excepted.length ? ` Moved on with ${excepted.length} excepted gate ${excepted.length === 1 ? "check" : "checks"}.` : ""}`
           : `Reason: ${reason ?? "—"}`,

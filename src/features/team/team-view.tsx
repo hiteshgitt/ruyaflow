@@ -28,7 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { formatDate, relativeTime } from "@/lib/display";
+import { formatDate, lowerLabel, relativeTime } from "@/lib/display";
 import { ROLE_OPTIONS, roleLabel } from "@/lib/roles";
 import { LEAD_LABEL, isPageRoleSlot } from "@/lib/team";
 import { RoleCapabilities } from "@/components/role-capabilities";
@@ -362,7 +362,7 @@ function InviteForm({
           />
           <span>
             <span className="font-semibold">
-              Make them the {LEAD_LABEL[pickedRole].toLowerCase()}
+              Make them the {lowerLabel(LEAD_LABEL[pickedRole])}
             </span>
             <span className="block text-ink-muted">
               Leads assign people of their discipline to pages and can invite their own team.

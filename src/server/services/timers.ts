@@ -1,6 +1,6 @@
 import "server-only";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
-import { STAGE_LABEL } from "@/lib/display";
+import { STAGE_LABEL, lowerLabel } from "@/lib/display";
 import {
   ADJUST_WINDOW_MS,
   type HeartbeatSignal,
@@ -193,7 +193,7 @@ async function resolveTarget(
     if (!sameRole)
       throw new ForbiddenError(
         "page:transition",
-        `Only the page's ${slot === "owner" ? "owner" : slot} can time ${STAGE_WORK_LABEL[p.stage].toLowerCase()} here`,
+        `Only the page's ${slot === "owner" ? "owner" : slot} can time ${lowerLabel(STAGE_WORK_LABEL[p.stage])} here`,
       );
   }
   return {
@@ -1113,9 +1113,14 @@ export async function getStageWork(ctx: Ctx, scoped: Ctx, pageId: string) {
       ),
     )
     .orderBy(asc(workItemSession.startedAt));
-  if (!isTimedStage(p.stage)) return { stage: null, label: null, canTime: false, sessions };
+  if (!isTimedStage(p.stage))
+    return { stage: null, label: null, canTime: false, holderName: null, sessions };
   const holder = p[PAGE_SLOT_FIELD[STAGE_SLOT[p.stage]]];
   const role = STAGE_ROLE[p.stage];
   const canTime = holder === ctx.userId || (role !== null && scoped.role === role);
-  return { stage: p.stage, label: STAGE_WORK_LABEL[p.stage], canTime, sessions };
+  const holderName = holder
+    ? ((await db.query.user.findFirst({ where: eq(user.id, holder), columns: { name: true } }))
+        ?.name ?? null)
+    : null;
+  return { stage: p.stage, label: STAGE_WORK_LABEL[p.stage], canTime, holderName, sessions };
 }

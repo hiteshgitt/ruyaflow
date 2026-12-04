@@ -8,6 +8,8 @@ import { reportDefect, updateDefectStatus } from "@/server/services/defects";
 import { NotFoundError, ValidationError } from "@/server/services/errors";
 import { transitionPage } from "@/server/services/gates";
 import { getProjectTime } from "@/server/services/time";
+import { deliverEmail } from "@/server/services/notification-email";
+import { emailWorthy } from "@/server/services/notifications";
 import { deliverPush, removePushSubscription, savePushSubscription } from "@/server/services/push";
 import {
   addMissedTime,
@@ -300,5 +302,50 @@ describe("desktop push", () => {
     expect(
       await db.query.pushSubscription.findFirst({ where: eq(pushSubscription.endpoint, endpoint) }),
     ).toBeTruthy();
+  });
+});
+
+describe("hand-over emails", () => {
+  it("only notices that hand over work are emailed", () => {
+    expect(
+      emailWorthy({ kind: "page.stage_ready", startTarget: { kind: "stage", pageId: "p" } }),
+    ).toBe(true);
+    expect(emailWorthy({ kind: "page.assigned" })).toBe(true);
+    expect(emailWorthy({ kind: "bug.assigned" })).toBe(true);
+    expect(emailWorthy({ kind: "bug.in_progress" })).toBe(false);
+    expect(emailWorthy({ kind: "timer.idle_stop" })).toBe(false);
+  });
+
+  it("keeps QA in capitals and emails the notice once, retrying after a failed send", async () => {
+    const qa = await member("qa");
+    const p = await makePage(orgId, projectId, { stage: "qa" });
+    await assignPageRole(pm, p.id, "qa", qa.userId);
+    const n = await noticeFor(qa.userId, "page.assigned");
+    if (!n) throw new Error("no notice");
+    expect(n.title).toMatch(/^You're the QA on /);
+    expect(n.body).toContain("in QA testing now");
+
+    // SMTP down: the claim is released so the job retries.
+    await expect(
+      deliverEmail([n.id], async () => {
+        throw new Error("SMTP down");
+      }),
+    ).rejects.toThrow("SMTP down");
+
+    const sent: { to: string; subject: string; text: string }[] = [];
+    const mailer = async (to: string, subject: string, _html: string, text: string) => {
+      sent.push({ to, subject, text });
+    };
+    expect(await deliverEmail([n.id], mailer)).toBe(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.subject).toBe(`${n.title} · RuyaFlow`);
+    expect(sent[0]?.text).toContain("start your timer");
+    expect(sent[0]?.text).toContain(n.href ?? "");
+
+    // Already emailed: never twice.
+    await deliverEmail([n.id], mailer);
+    expect(sent).toHaveLength(1);
+    // Unknown (uncommitted) ids report 0 so the job retries.
+    expect(await deliverEmail([crypto.randomUUID()], mailer)).toBe(0);
   });
 });

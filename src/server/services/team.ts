@@ -9,6 +9,7 @@ import { LEAD_LABEL, SLOT_LABEL, isPageRoleSlot } from "@/lib/team";
 import { recordAudit } from "./audit";
 import { NotFoundError, ValidationError } from "./errors";
 import { notify } from "./notifications";
+import { lowerLabel } from "@/lib/display";
 
 /** Matches Better Auth's default invitation lifetime. */
 const INVITE_TTL_MS = 48 * 60 * 60 * 1000;
@@ -42,7 +43,7 @@ async function assertMayGrant(ctx: Ctx, role: Role) {
   if (roles.length > 0)
     throw new ForbiddenError(
       "project:manage",
-      `Leads can only invite ${roleLabel(roles[0] as Role).toLowerCase()}s`,
+      `Leads can only invite ${lowerLabel(roleLabel(roles[0] as Role))}s`,
     );
   assertCan(ctx, "project:manage");
 }
@@ -298,8 +299,8 @@ export async function setTeamLead(ctx: Ctx, memberId: string, isLead: boolean) {
     if (isLead)
       await notify(tx, ctx, [m.userId], {
         kind: "member.lead",
-        title: `You're now the ${LEAD_LABEL[m.role].toLowerCase()}`,
-        body: `You can invite ${SLOT_LABEL[m.role].toLowerCase()}s and add them to projects you lead.`,
+        title: `You're now the ${lowerLabel(LEAD_LABEL[m.role])}`,
+        body: `You can invite ${lowerLabel(SLOT_LABEL[m.role])}s and add them to projects you lead.`,
         href: "/team",
       });
   });
@@ -332,7 +333,7 @@ export async function applyInvitedLead(
       action: "member.lead",
       before: { userId: m.userId, role: m.role, isLead: false },
       after: { userId: m.userId, role: m.role, isLead: true },
-      reason: `Invited as ${LEAD_LABEL[m.role].toLowerCase()}`,
+      reason: `Invited as ${lowerLabel(LEAD_LABEL[m.role])}`,
     },
   );
 }

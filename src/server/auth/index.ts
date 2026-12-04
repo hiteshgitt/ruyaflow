@@ -18,7 +18,21 @@ export const auth = betterAuth({
     // X-Real-IP with it, so the header is trustworthy for rate limiting.
     ipAddress: { ipAddressHeaders: ["x-real-ip"] },
   },
-  emailAndPassword: { enabled: true, minPasswordLength: 12 },
+  emailAndPassword: {
+    enabled: true,
+    minPasswordLength: 12,
+    // Forgot password: a one-hour link by email; resetting signs the account out everywhere.
+    resetPasswordTokenExpiresIn: 60 * 60,
+    revokeSessionsOnPasswordReset: true,
+    async sendResetPassword({ user, url }) {
+      await sendMail(
+        user.email,
+        "Reset your RuyaFlow password",
+        `<p>Hi ${escapeHtml(user.name)},</p><p><a href="${escapeHtml(url)}">Choose a new password</a></p><p>The link works for one hour. If you didn't ask to reset your password, ignore this email; your password stays the same.</p>`,
+        `Choose a new RuyaFlow password (link works for one hour): ${url}\n\nIf you didn't ask for this, ignore this email.`,
+      );
+    },
+  },
   emailVerification: {
     sendOnSignUp: true,
     autoSignInAfterVerification: true,

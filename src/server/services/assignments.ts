@@ -17,6 +17,7 @@ import { NotFoundError, ValidationError } from "./errors";
 import { notify } from "./notifications";
 import { closeOpenSessions, stageWorkLabel } from "./timers";
 import { STAGE_SLOT } from "@/lib/time";
+import { lowerLabel } from "@/lib/display";
 
 const SLOT_FIELD = {
   designer: "designerId",
@@ -104,7 +105,7 @@ export async function assignPageRole(
   if (!canAssignSlot({ teamAssign: can(scoped, "team:assign"), leadOf: slots }, slot))
     throw new ForbiddenError(
       "team:assign",
-      `Only a PM, BA or the ${LEAD_LABEL[slot].toLowerCase()} can assign this`,
+      `Only a PM, BA or the ${lowerLabel(LEAD_LABEL[slot])} can assign this`,
     );
 
   if (userId) {
@@ -157,9 +158,9 @@ export async function assignPageRole(
       });
     await notify(tx, ctx, [userId], {
       kind: "page.assigned",
-      title: `You're the ${SLOT_LABEL[slot].toLowerCase()} on ${p.key} ${p.name}`,
+      title: `You're the ${lowerLabel(SLOT_LABEL[slot])} on ${p.key} ${p.name}`,
       body: live
-        ? `It's in ${stageWorkLabel(p.stage).toLowerCase()} now — start your timer when you begin.`
+        ? `It's in ${lowerLabel(stageWorkLabel(p.stage))} now — start your timer when you begin.`
         : null,
       href: `/projects/${p.projectId}?page=${p.id}`,
       startTarget: live ? { kind: "stage", pageId: p.id } : null,
@@ -200,8 +201,8 @@ export async function setProjectLead(ctx: Ctx, projectMemberId: string, isLead: 
     if (isLead && isPageRoleSlot(pm.role))
       await notify(tx, ctx, [pm.userId], {
         kind: "project.lead",
-        title: `You're the ${LEAD_LABEL[pm.role].toLowerCase()} on this project`,
-        body: `You can now assign ${SLOT_LABEL[pm.role].toLowerCase()}s to pages.`,
+        title: `You're the ${lowerLabel(LEAD_LABEL[pm.role])} on this project`,
+        body: `You can now assign ${lowerLabel(SLOT_LABEL[pm.role])}s to pages.`,
         href: `/projects/${pm.projectId}`,
       });
   });

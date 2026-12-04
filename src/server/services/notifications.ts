@@ -3,7 +3,7 @@ import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { Ctx } from "@/server/auth/permissions";
 import { type Tx, db } from "@/server/db";
 import { type TimerTargetJson, notification } from "@/server/db/schema";
-import { queuePush } from "@/server/jobs/boss";
+import { queueEmail, queuePush } from "@/server/jobs/boss";
 
 export type NotifyInput = {
   kind: string;
@@ -18,6 +18,14 @@ export type NotifyInput = {
  * Queue in-app notifications inside the caller's transaction, so a notice only exists if the
  * change it describes was committed. The actor never notifies themselves.
  */
+/**
+ * Notices that hand work to someone are also emailed: assignments, and anything the person can
+ * start a timer from (stage ready / sent back, bug fixed / reopened). Status chatter stays in-app.
+ */
+export function emailWorthy(n: Pick<NotifyInput, "kind" | "startTarget">) {
+  return !!n.startTarget || n.kind.endsWith(".assigned");
+}
+
 export async function notify(
   tx: Tx,
   ctx: Pick<Ctx, "organizationId" | "userId">,
@@ -42,6 +50,7 @@ export async function notify(
     .returning({ id: notification.id });
   // Desktop push goes out after commit; the job skips notices whose transaction rolled back.
   await queuePush(rows.map((r) => r.id));
+  if (emailWorthy(n)) await queueEmail(rows.map((r) => r.id));
 }
 
 const mine = (ctx: Ctx) =>

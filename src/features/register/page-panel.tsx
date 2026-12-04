@@ -40,6 +40,7 @@ import {
   stageChip,
   type Chip,
   type Tone,
+  lowerLabel,
 } from "@/lib/display";
 import { type ChecklistProgress, NOTE_REQUIRED } from "@/lib/checklists";
 import type { Criterion, CriterionCode } from "@/lib/gates";
@@ -1104,12 +1105,12 @@ function TeamSlots({
                       href={`/projects/${projectId}/members`}
                       className="mt-1 inline-block text-xs font-semibold text-ink-muted underline underline-offset-4 hover:text-ink"
                     >
-                      Add or invite a {SLOT_LABEL[slot].toLowerCase()}…
+                      Add or invite a {lowerLabel(SLOT_LABEL[slot])}…
                     </Link>
                   </>
                 ) : assignable.includes(slot) ? (
                   <p className="text-sm text-ink-muted">
-                    No {SLOT_LABEL[slot].toLowerCase()} on this project yet —{" "}
+                    No {lowerLabel(SLOT_LABEL[slot])} on this project yet —{" "}
                     <Link
                       href={`/projects/${projectId}/members`}
                       className="font-semibold text-ink underline underline-offset-4"
@@ -1635,7 +1636,7 @@ function CheckForm({
     ev.preventDefault();
     setError(null);
     if (noteRequired && !note.trim())
-      return setError(`Explain why this is ${CHECK_LABEL[status]?.toLowerCase()}.`);
+      return setError(`Explain why this is ${lowerLabel(CHECK_LABEL[status] ?? "")}.`);
     start(async () => {
       const res = await updateChecklistItem({
         itemId: row.id,
@@ -2420,7 +2421,9 @@ function StageWorkBar({
           {mineRunning && <StatusChip tone="progress" label="Your timer is running" />}
           {work.stage && (
             <span className="text-ink-muted tabular-nums">
-              {formatActive(clocked)} clocked in this stage
+              {current.length === 0
+                ? "Nothing clocked in this stage yet"
+                : `${formatActive(clocked)} clocked in this stage`}
             </span>
           )}
         </div>
@@ -2438,10 +2441,17 @@ function StageWorkBar({
               )
             }
           >
-            {mineRunning ? "Pause" : `Start ${work.label?.toLowerCase()} timer`}
+            {mineRunning ? "Pause" : `Start ${lowerLabel(work.label ?? "")} timer`}
           </Button>
         )}
       </div>
+      {!work.canTime && work.stage && (
+        <p className="text-xs text-ink-muted">
+          {work.holderName
+            ? `Only ${work.holderName}, who is on this stage, can start this timer.`
+            : `No one is on this stage yet. Assign someone to time ${lowerLabel(work.label ?? "")} work.`}
+        </p>
+      )}
       {work.canTime && work.stage && (
         <MissedTime
           target={{ kind: "stage", pageId }}

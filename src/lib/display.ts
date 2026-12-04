@@ -227,3 +227,14 @@ export function humanize(code: string): string {
   const s = code.replace(/[._]/g, " ");
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+/**
+ * Lower-case a label for use mid-sentence, keeping acronyms: "QA testing" → "QA testing",
+ * "Developer lead" → "developer lead", "SEO" → "SEO".
+ */
+export function lowerLabel(label: string): string {
+  return label
+    .split(" ")
+    .map((w) => (/^[A-Z0-9]{2,}/.test(w) ? w : w.toLowerCase()))
+    .join(" ");
+}

@@ -2,6 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowRight } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
@@ -50,6 +51,7 @@ export function SignInForm({ invite }: Props) {
     },
   });
   const mode = useWatch({ control: form.control, name: "mode" });
+  const email = useWatch({ control: form.control, name: "email" });
   const { errors, isSubmitting } = form.formState;
 
   async function onSubmit(values: Values) {
@@ -119,6 +121,14 @@ export function SignInForm({ invite }: Props) {
             {...form.register("password")}
           />
         </Field>
+        {mode === "sign-in" && (!invite || invite.hasAccount) && (
+          <Link
+            href={`/forgot-password${email ? `?email=${encodeURIComponent(email)}` : ""}`}
+            className="-mt-3 self-end text-sm font-semibold text-ink underline underline-offset-4"
+          >
+            Forgot password?
+          </Link>
+        )}
 
         {error && (
           <p
