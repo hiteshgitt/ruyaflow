@@ -660,9 +660,17 @@ export async function recordHeartbeat(
  * Stop every open session with no sign of life for IDLE_STOP_MS, ending it at that last sign.
  * Runs every minute from the job worker, and lazily for one user on their next request.
  */
-/** When to warn before the idle stop: 5 min ahead for long limits, halfway for short ones. */
-export function idleWarnAfterMs(idleMs = idleStopMs()) {
-  return idleMs >= 10 * 60_000 ? idleMs - 5 * 60_000 : Math.floor(idleMs / 2);
+/**
+ * When to warn before the idle stop: 5 min ahead for long limits, halfway for short ones — but
+ * never sooner than 3 min, since normal gaps between heartbeats are up to 2.5 min. Null = the
+ * limit is too short for a warning (the open page still warns on its own).
+ */
+export function idleWarnAfterMs(idleMs = idleStopMs()): number | null {
+  const at = Math.max(
+    idleMs >= 10 * 60_000 ? idleMs - 5 * 60_000 : Math.floor(idleMs / 2),
+    3 * 60_000,
+  );
+  return at < idleMs ? at : null;
 }
 
 /**
@@ -674,7 +682,9 @@ export async function warnIdleSessions(
   scope?: { organizationId: string; userId: string },
 ) {
   const idleMs = idleStopMs();
-  const warnFrom = new Date(now.getTime() - idleWarnAfterMs(idleMs));
+  const warnAfter = idleWarnAfterMs(idleMs);
+  if (warnAfter === null) return 0;
+  const warnFrom = new Date(now.getTime() - warnAfter);
   const stopAt = new Date(now.getTime() - idleMs);
   const alive = sql`coalesce(${workItemSession.lastAliveAt}, ${workItemSession.startedAt})`;
   const quiet = await db

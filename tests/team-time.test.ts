@@ -166,7 +166,8 @@ describe("idle stop setting", () => {
 describe("idle warning before the stop", () => {
   it("warns once per quiet spell, then the stop follows", async () => {
     expect(idleWarnAfterMs(30 * MIN)).toBe(25 * MIN);
-    expect(idleWarnAfterMs(MIN)).toBe(30_000);
+    expect(idleWarnAfterMs(5 * MIN)).toBe(3 * MIN);
+    expect(idleWarnAfterMs(MIN)).toBeNull();
 
     process.env.IDLE_STOP_MINUTES = "30";
     const d = await makeUser(orgId, "designer");
