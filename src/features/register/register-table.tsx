@@ -22,7 +22,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useQueryState, useQueryStates } from "nuqs";
-import { type KeyboardEvent, useMemo } from "react";
+import { useRouter } from "next/navigation";
+import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { OwnerCell } from "@/components/owner-cell";
 import { StatusChip } from "@/components/status-chip";
 import { Button } from "@/components/ui/button";
@@ -43,7 +44,9 @@ import {
   relativeTime,
   stageChip,
 } from "@/lib/display";
+import { formatActive } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import { TASK_CHANGED_EVENT } from "@/features/shell/running-task-chip";
 import type { ProjectCategory } from "@/server/db/schema/enums";
 import type { RegisterRow } from "@/server/services/pages";
 import { SourceTip } from "./cells";
@@ -57,7 +60,23 @@ const features = tableFeatures({
 
 const helper = createColumnHelper<typeof features, RegisterRow>();
 
-function columnsFor(internal: boolean, columnHeader: string) {
+/** A running timer on a page, as the PM/BA/lead "Working now" column shows it. */
+export type WorkingCell = {
+  pageId: string;
+  userId: string;
+  name: string;
+  item: string;
+  startedAt: string;
+  state: "active" | "running" | "idle" | "no_signal";
+  stateSince: string;
+};
+
+function columnsFor(
+  internal: boolean,
+  columnHeader: string,
+  working: Map<string, WorkingCell[]> | null,
+  now: number,
+) {
   return helper.columns([
     helper.accessor((r) => r.key, {
       id: "page",
@@ -77,6 +96,17 @@ function columnsFor(internal: boolean, columnHeader: string) {
       sortFn: "alphanumeric",
       cell: ({ row }) => <OwnerCell owner={row.original.owner} />,
     }),
+    ...(working
+      ? [
+          helper.display({
+            id: "working",
+            header: "Working now",
+            cell: ({ row }) => (
+              <WorkingNowCell entries={working.get(row.original.id) ?? []} now={now} />
+            ),
+          }),
+        ]
+      : []),
     helper.display({
       id: "figma",
       header: "Figma design",
@@ -213,13 +243,44 @@ export function RegisterTable({
   rows,
   internal,
   category = "website",
+  working = null,
 }: {
   rows: RegisterRow[];
   internal: boolean;
   category?: ProjectCategory;
+  /** Running timers by page; null when the viewer can't see team time. */
+  working?: WorkingCell[] | null;
 }) {
   const copy = DELIVERY_UNIT[category];
-  const columns = useMemo(() => columnsFor(internal, copy.column), [internal, copy.column]);
+  const router = useRouter();
+  const [now, setNow] = useState(() => Date.now());
+  const byPage = useMemo(() => {
+    if (!working) return null;
+    const m = new Map<string, WorkingCell[]>();
+    for (const w of working) m.set(w.pageId, [...(m.get(w.pageId) ?? []), w]);
+    return m;
+  }, [working]);
+  // Live view: refresh when a timer starts/stops here, and every minute for everyone else's.
+  const live = working !== null;
+  useEffect(() => {
+    if (!live) return;
+    const refresh = () => {
+      setNow(Date.now());
+      router.refresh();
+    };
+    const tick = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 60_000);
+    window.addEventListener(TASK_CHANGED_EVENT, refresh);
+    return () => {
+      window.clearInterval(tick);
+      window.removeEventListener(TASK_CHANGED_EVENT, refresh);
+    };
+  }, [live, router]);
+  const columns = useMemo(
+    () => columnsFor(internal, copy.column, byPage, now),
+    [internal, copy.column, byPage, now],
+  );
   const [{ q, stage, blocked, sort }, setParams] = useQueryStates(registerParams);
   const [selected] = useQueryState("page", selectedPageParam);
 
@@ -439,5 +500,45 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
         <X aria-hidden className="size-3" />
       </button>
     </span>
+  );
+}
+
+const LIVE_LABEL: Record<WorkingCell["state"], string> = {
+  active: "Active",
+  running: "Timer running",
+  idle: "Idle",
+  no_signal: "No signal",
+};
+
+function WorkingNowCell({ entries, now }: { entries: WorkingCell[]; now: number }) {
+  if (entries.length === 0) return <span className="text-ink-muted">—</span>;
+  return (
+    <ul className="flex flex-col gap-1">
+      {entries.map((w) => {
+        const elapsed = formatActive(Math.max(0, now - new Date(w.startedAt).getTime()));
+        const quiet = w.state === "idle" || w.state === "no_signal";
+        const since = quiet
+          ? ` ${formatActive(Math.max(0, now - new Date(w.stateSince).getTime())).toLowerCase()}`
+          : "";
+        return (
+          <li key={`${w.userId}:${w.item}`} className="flex min-w-0 flex-col leading-tight">
+            <span className="flex items-center gap-1.5 font-semibold">
+              <span
+                aria-hidden
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  quiet ? "border border-dashed border-ink-muted" : "bg-brand-green",
+                )}
+              />
+              <span className="truncate">{w.name}</span>
+            </span>
+            <span className="truncate text-xs text-ink-muted" title={w.item}>
+              {LIVE_LABEL[w.state]}
+              {since} · {elapsed} · {w.item}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

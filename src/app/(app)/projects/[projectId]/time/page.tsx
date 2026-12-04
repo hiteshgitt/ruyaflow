@@ -5,12 +5,12 @@ import { Suspense } from "react";
 import { StatusChip } from "@/components/status-chip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { STAGE_LABEL } from "@/lib/display";
-import { TIMED_STAGES, formatActive, formatDuration } from "@/lib/time";
-import { can } from "@/server/auth/permissions";
+import { TIMED_STAGES, formatActive, formatDuration, idleStopMs } from "@/lib/time";
+import { ExportTimeControls } from "@/features/time/export-controls";
 import { getCtx } from "@/server/auth/session";
-import { projectCtx } from "@/server/services/access";
 import { getProject } from "@/server/services/pages";
 import { getProjectTime } from "@/server/services/time";
+import { canSeeTeamTime, listWorkingNow, type WorkingNow } from "@/server/services/team-time";
 
 export const metadata: Metadata = { title: "Time on pages · RuyaFlow" };
 
@@ -30,9 +30,9 @@ const td = "px-4 py-2.5 tabular-nums";
 async function Time({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
   const { ctx } = await getCtx();
-  const [project, scoped] = await Promise.all([
+  const [project, allowed] = await Promise.all([
     getProject(ctx, projectId),
-    projectCtx(ctx, projectId),
+    canSeeTeamTime(ctx, projectId),
   ]);
   const back = (
     <Link
@@ -43,17 +43,22 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
       {project.name}
     </Link>
   );
-  if (!can(scoped, "project:manage"))
+  if (!allowed)
     return (
       <>
         {back}
         <p className="mt-4 text-sm text-ink-muted">
-          Only project managers can see time across the project.
+          Only project managers, business analysts and team leads can see time across the project.
         </p>
       </>
     );
 
-  const { pages, people, taskPeople, doneWithoutStart } = await getProjectTime(ctx, projectId);
+  const now = new Date();
+  const [{ pages, people, taskPeople, doneWithoutStart }, working] = await Promise.all([
+    getProjectTime(ctx, projectId, now),
+    listWorkingNow(ctx, projectId, now),
+  ]);
+  const idleMinutes = Math.round(idleStopMs() / 60_000);
 
   return (
     <>
@@ -66,6 +71,15 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
         tasks — switching work pauses the previous task. Estimates are labels; overtime still
         counts.
       </p>
+
+      <WorkingNowTable rows={working} now={now} />
+
+      <div className="mt-6">
+        <ExportTimeControls
+          baseHref={`/projects/${projectId}/time/export`}
+          scopeLabel={project.name}
+        />
+      </div>
 
       <section aria-labelledby="by-page" className="mt-6">
         <h2 id="by-page" className="mb-2 text-base font-bold">
@@ -215,8 +229,9 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
           otherwise input in a RuyaFlow tab).{" "}
           <strong className="font-semibold text-ink">No activity data</strong> means the session
           sent no checks at all, so it is unknown rather than unverified. A timer with no activity
-          for 15 minutes stops at the last activity. Corrections and time added by hand need a
-          reason, are flagged, and added time never counts as verified.
+          for {idleMinutes} {idleMinutes === 1 ? "minute" : "minutes"} stops at the last activity.
+          Corrections and time added by hand need a reason, are flagged, and added time never counts
+          as verified.
           {doneWithoutStart > 0 &&
             ` ${doneWithoutStart} finished ${doneWithoutStart === 1 ? "task was" : "tasks were"} ticked without any session, so ${doneWithoutStart === 1 ? "its" : "their"} active time is unknown and left out.`}
         </p>
@@ -293,4 +308,100 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
 /** Zero shows as a dash, not "Under 1 min". */
 function orDash(ms: number) {
   return ms > 0 ? formatActive(ms) : "—";
+}
+
+const LIVE: Record<
+  WorkingNow["state"],
+  { tone: "progress" | "attention" | "unknown"; label: string; help: string }
+> = {
+  active: { tone: "progress", label: "Active", help: "Keyboard or mouse in use on the computer" },
+  running: {
+    tone: "progress",
+    label: "Timer running",
+    help: "RuyaFlow is open; activity check is off, so other apps can't be seen",
+  },
+  idle: { tone: "attention", label: "Idle", help: "No keyboard or mouse; the timer stops soon" },
+  no_signal: {
+    tone: "unknown",
+    label: "No signal",
+    help: "RuyaFlow closed, offline or the computer asleep",
+  },
+};
+
+function WorkingNowTable({ rows, now }: { rows: WorkingNow[]; now: Date }) {
+  return (
+    <section aria-labelledby="working-now" className="mt-6">
+      <h2 id="working-now" className="mb-1 text-base font-bold">
+        Working now
+      </h2>
+      <p className="mb-2 text-sm text-ink-muted">
+        Every running timer on this project, as of{" "}
+        {now.toLocaleTimeString("en-IN", {
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZone: "Asia/Kolkata",
+        })}{" "}
+        IST. Reload for the latest.
+      </p>
+      <div className="overflow-x-auto rounded-2xl border bg-surface">
+        <table className="w-full text-[13px]">
+          <thead className="bg-surface-muted">
+            <tr>
+              {["Person", "Page", "Working on", "Since", "Running for", "Status"].map((h) => (
+                <th key={h} scope="col" className={th}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={6} className={`${td} text-ink-muted`}>
+                  No timers running on this project right now.
+                </td>
+              </tr>
+            )}
+            {rows.map((w) => {
+              const s = LIVE[w.state];
+              const quiet = w.state === "idle" || w.state === "no_signal";
+              return (
+                <tr key={w.sessionId}>
+                  <th scope="row" className={`${td} text-left font-semibold`}>
+                    {w.name}
+                  </th>
+                  <td className={td}>
+                    <Link href={`?page=${w.pageId}`} className="hover:underline">
+                      <span className="text-ink-muted">{w.pageKey}</span> {w.pageName}
+                    </Link>
+                  </td>
+                  <td className={td}>{w.item}</td>
+                  <td className={td}>
+                    {w.startedAt.toLocaleTimeString("en-IN", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      timeZone: "Asia/Kolkata",
+                    })}
+                  </td>
+                  <td className={td}>{formatActive(w.clockedMs)}</td>
+                  <td className={td}>
+                    <span title={s.help}>
+                      <StatusChip
+                        tone={s.tone}
+                        label={
+                          quiet
+                            ? `${s.label} ${formatActive(now.getTime() - w.stateSince.getTime()).toLowerCase()}`
+                            : s.label
+                        }
+                      />
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
 }

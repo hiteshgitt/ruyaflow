@@ -1,6 +1,6 @@
 import "server-only";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { type Ctx, assertCan } from "@/server/auth/permissions";
+import { type Ctx, ForbiddenError, assertCan } from "@/server/auth/permissions";
 import { db } from "@/server/db";
 import { auditEvent, page, user, workItem, workItemSession } from "@/server/db/schema";
 import { STAGES, type SessionKind, type Stage } from "@/server/db/schema/enums";
@@ -24,6 +24,7 @@ import {
   taskTiming,
 } from "@/lib/time";
 import { projectCtx } from "./access";
+import { canSeeTeamTime } from "./team-time";
 import { NotFoundError } from "./errors";
 
 /**
@@ -152,8 +153,8 @@ export type PersonTaskTime = {
 
 /** Project-wide view for PMs: cycle time per page/person, and active task time. */
 export async function getProjectTime(ctx: Ctx, projectId: string, now = new Date()) {
-  const scoped = await projectCtx(ctx, projectId);
-  assertCan(scoped, "project:manage");
+  if (!(await canSeeTeamTime(ctx, projectId)))
+    throw new ForbiddenError("project:manage", "Only PMs, BAs and team leads can see team time");
 
   const rows = await db
     .select({ id: page.id })

@@ -8,7 +8,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { Field } from "@/components/field";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/password-input";
 import { authClient } from "@/lib/auth-client";
 
 const schema = z
@@ -87,9 +87,8 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
 
       <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="mt-8 flex flex-col gap-5">
         <Field id="password" label="New password" error={errors.password?.message}>
-          <Input
+          <PasswordInput
             id="password"
-            type="password"
             autoComplete="new-password"
             aria-invalid={!!errors.password}
             aria-describedby={errors.password ? "password-error" : undefined}
@@ -97,9 +96,8 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
           />
         </Field>
         <Field id="confirm" label="Repeat new password" error={errors.confirm?.message}>
-          <Input
+          <PasswordInput
             id="confirm"
-            type="password"
             autoComplete="new-password"
             aria-invalid={!!errors.confirm}
             aria-describedby={errors.confirm ? "confirm-error" : undefined}

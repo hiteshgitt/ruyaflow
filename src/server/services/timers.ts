@@ -4,7 +4,6 @@ import { STAGE_LABEL, lowerLabel } from "@/lib/display";
 import {
   ADJUST_WINDOW_MS,
   type HeartbeatSignal,
-  IDLE_STOP_MS,
   MANUAL_MAX_MS,
   STAGE_SLOT,
   type TimedStage,
@@ -12,6 +11,7 @@ import {
   applyHeartbeat,
   estimateWarnDelayMs,
   formatActive,
+  idleStopMs,
   lastSignOfLife,
   sessionEnd,
 } from "@/lib/time";
@@ -660,7 +660,8 @@ export async function stopIdleSessions(
   now = new Date(),
   scope?: { organizationId: string; userId: string },
 ) {
-  const cutoff = new Date(now.getTime() - IDLE_STOP_MS);
+  const idleMs = idleStopMs();
+  const cutoff = new Date(now.getTime() - idleMs);
   const stale = await db
     .select({ id: workItemSession.id })
     .from(workItemSession)
@@ -699,14 +700,14 @@ export async function stopIdleSessions(
           projectId: p?.projectId ?? null,
           pageId: s.pageId,
           after: sessionAuditView(closed),
-          reason: `No activity for ${IDLE_STOP_MS / 60_000} minutes`,
+          reason: `No activity for ${minutesText(idleMs)}`,
         },
       );
       const clocked = closed.endedAt ? closed.endedAt.getTime() - closed.startedAt.getTime() : 0;
       await notify(tx, { organizationId: s.organizationId, userId: "" }, [s.userId], {
         kind: "timer.idle_stop",
         title: `Timer stopped on ${p?.key ?? "your work"} — no activity`,
-        body: `No activity for ${IDLE_STOP_MS / 60_000} minutes, so the session ends at your last activity (${formatActive(clocked)} clocked). Correct it with a reason if that's wrong.`,
+        body: `No activity for ${minutesText(idleMs)}, so the session ends at your last activity (${formatActive(clocked)} clocked). Correct it with a reason if that's wrong.`,
         href: p ? `/projects/${p.projectId}?page=${p.id}` : null,
       });
       return true;
@@ -1123,4 +1124,9 @@ export async function getStageWork(ctx: Ctx, scoped: Ctx, pageId: string) {
         ?.name ?? null)
     : null;
   return { stage: p.stage, label: STAGE_WORK_LABEL[p.stage], canTime, holderName, sessions };
+}
+
+function minutesText(ms: number) {
+  const m = Math.round(ms / 60_000);
+  return `${m} ${m === 1 ? "minute" : "minutes"}`;
 }

@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 import { can } from "@/server/auth/permissions";
 import { getCtx } from "@/server/auth/session";
 import { type ProjectSummary, listProjectSummaries } from "@/server/services/pages";
+import { teamTimeProjects } from "@/server/services/team-time";
+import { ExportTimeControls } from "@/features/time/export-controls";
 
 export const metadata: Metadata = { title: "Projects · RuyaFlow" };
 
@@ -27,7 +29,10 @@ export default function ProjectsPage() {
 
 async function ProjectGrid() {
   const { ctx, user } = await getCtx();
-  const projects = await listProjectSummaries(ctx);
+  const [projects, timeProjects] = await Promise.all([
+    listProjectSummaries(ctx),
+    teamTimeProjects(ctx),
+  ]);
   const manage = can(ctx, "project:manage");
   const firstName = user.name.trim().split(/\s+/)[0] || "there";
   return (
@@ -49,6 +54,18 @@ async function ProjectGrid() {
         <>
           <PortfolioStats projects={projects} />
           <ProjectCategoryBrowser projects={projects} />
+          {timeProjects.length > 0 && (
+            <div className="mt-10">
+              <ExportTimeControls
+                baseHref="/reports/time"
+                scopeLabel={
+                  timeProjects.length === 1
+                    ? (timeProjects[0]?.name ?? "1 project")
+                    : `all ${timeProjects.length} projects you lead or manage`
+                }
+              />
+            </div>
+          )}
         </>
       )}
     </>

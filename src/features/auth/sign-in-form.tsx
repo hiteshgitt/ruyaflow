@@ -9,6 +9,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/password-input";
 import { Field } from "@/components/field";
 import { authClient } from "@/lib/auth-client";
 
@@ -112,9 +113,8 @@ export function SignInForm({ invite }: Props) {
           />
         </Field>
         <Field id="password" label="Password" error={errors.password?.message}>
-          <Input
+          <PasswordInput
             id="password"
-            type="password"
             autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
             aria-invalid={!!errors.password}
             aria-describedby={errors.password ? "password-error" : undefined}

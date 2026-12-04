@@ -110,6 +110,17 @@ export const HEARTBEAT_INTERVAL_MS = MINUTE_MS;
 export const HEARTBEAT_MAX_GAP_MS = 150_000;
 /** With no sign of the person for this long, the session stops at the last sign. */
 export const IDLE_STOP_MS = 15 * MINUTE_MS;
+
+/**
+ * The idle stop actually in force: IDLE_STOP_MINUTES on the server (1–240, e.g. 1 for a quick
+ * test, 30 for a longer grace), otherwise IDLE_STOP_MS. A restart applies it; no rebuild.
+ */
+export function idleStopMs(): number {
+  const raw = typeof process === "undefined" ? undefined : process.env.IDLE_STOP_MINUTES;
+  const minutes = raw ? Number(raw) : Number.NaN;
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 240) return IDLE_STOP_MS;
+  return Math.round(minutes) * MINUTE_MS;
+}
 /** Idle Detection API threshold: no keyboard/mouse input for this long = idle. */
 export const IDLE_DETECT_THRESHOLD_MS = 2 * MINUTE_MS;
 /** A person can correct their own session's end within this many days of its start. */
@@ -162,9 +173,10 @@ export function lastSignOfLife(s: Pick<SessionProofState, "startedAt" | "lastAli
 export function sessionEnd(
   s: Pick<SessionProofState, "startedAt" | "lastAliveAt">,
   now: Date,
+  idleMs: number = idleStopMs(),
 ): { endedAt: Date; idle: boolean } {
   const last = lastSignOfLife(s);
-  if (now.getTime() - last.getTime() > IDLE_STOP_MS) return { endedAt: last, idle: true };
+  if (now.getTime() - last.getTime() > idleMs) return { endedAt: last, idle: true };
   return { endedAt: now, idle: false };
 }
 
@@ -292,4 +304,30 @@ export function formatEstimateMinutes(minutes: number | null): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
+export type LiveState =
+  /** Beats arriving and a recent sign of life (system check: keyboard/mouse). */
+  | "active"
+  /** Beats arriving, a RuyaFlow tab is open, but activity isn't checked (tab-only mode). */
+  | "running"
+  /** Beats arriving but no sign of life since `since`: the idle stop is coming. */
+  | "idle"
+  /** No beat for longer than the max gap: RuyaFlow closed, offline or the computer asleep. */
+  | "no_signal";
+
+/** What a running timer looks like right now, from its heartbeats. Never claims more than they show. */
+export function liveState(
+  s: Pick<SessionProofState, "startedAt" | "lastHeartbeatAt" | "lastAliveAt"> & {
+    activitySource: "tab" | "system" | null;
+  },
+  now: Date,
+): { state: LiveState; since: Date } {
+  const lastBeat = s.lastHeartbeatAt ?? s.startedAt;
+  if (now.getTime() - lastBeat.getTime() > HEARTBEAT_MAX_GAP_MS)
+    return { state: "no_signal", since: lastBeat };
+  const alive = lastSignOfLife(s);
+  if (now.getTime() - alive.getTime() > HEARTBEAT_MAX_GAP_MS)
+    return { state: "idle", since: alive };
+  return { state: s.activitySource === "system" ? "active" : "running", since: s.startedAt };
 }

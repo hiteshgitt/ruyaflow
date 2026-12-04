@@ -16,6 +16,7 @@ import { getCtx } from "@/server/auth/session";
 import { projectCtx } from "@/server/services/access";
 import { listDefects } from "@/server/services/defects";
 import { getProject, listPages } from "@/server/services/pages";
+import { canSeeTeamTime, listWorkingNow } from "@/server/services/team-time";
 
 export const metadata: Metadata = { title: "Page register · RuyaFlow" };
 
@@ -39,12 +40,15 @@ export default function RegisterPage({ params }: PageProps<"/projects/[projectId
 async function Register({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
   const { ctx } = await getCtx();
-  const [project, rows, scoped] = await Promise.all([
+  const [project, rows, scoped, teamTime] = await Promise.all([
     getProject(ctx, projectId),
     listPages(ctx, projectId),
     projectCtx(ctx, projectId),
+    canSeeTeamTime(ctx, projectId),
   ]);
   const internal = isInternal(scoped);
+  // Who is timing which page right now: PMs, BAs and team leads only.
+  const working = teamTime ? await listWorkingNow(ctx, projectId) : null;
   const unit = DELIVERY_UNIT[project.category];
   // Only developers and QA get a bug list in "Your work"; skip the query for everyone else.
   const bugs =
@@ -91,7 +95,7 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
               </Link>
             </Button>
           )}
-          {can(scoped, "project:manage") && (
+          {teamTime && (
             <Button variant="outline" asChild>
               <Link href={`/projects/${projectId}/time`}>
                 <Clock aria-hidden />
@@ -123,7 +127,22 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
         </div>
       )}
       {internal && <YourWork ctx={scoped} projectId={projectId} rows={rows} bugs={bugs} />}
-      <RegisterTable rows={rows} internal={internal} category={project.category} />
+      <RegisterTable
+        rows={rows}
+        internal={internal}
+        category={project.category}
+        working={
+          working?.map((w) => ({
+            pageId: w.pageId,
+            userId: w.userId,
+            name: w.name,
+            item: w.item,
+            startedAt: w.startedAt.toISOString(),
+            state: w.state,
+            stateSince: w.stateSince.toISOString(),
+          })) ?? null
+        }
+      />
       <PagePanel />
     </>
   );
