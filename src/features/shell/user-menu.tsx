@@ -1,6 +1,7 @@
 "use client";
 
-import { ChevronDown, LogOut } from "lucide-react";
+import { BarChart3, ChevronDown, LogOut, Settings } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { OwnerCell } from "@/components/owner-cell";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,19 @@ export function UserMenu({ user, orgName, roleLabel }: Props) {
             {orgName} · {roleLabel}
           </span>
         </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link href="/settings">
+            <Settings aria-hidden className="size-4" />
+            Profile &amp; settings
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/reports">
+            <BarChart3 aria-hidden className="size-4" />
+            Reports
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onSelect={async () => {

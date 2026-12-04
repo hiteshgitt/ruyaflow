@@ -20,6 +20,7 @@ export const STAGES = ["design", "development", "qa", "internal_review", "done"]
 export type Stage = (typeof STAGES)[number];
 
 export const PROJECT_STATUSES = ["active", "on_hold", "completed", "archived"] as const;
+export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 /** How the delivery work is shaped — same gates, different day-to-day rhythm. */
 export const PROJECT_CATEGORIES = ["website", "landing_page", "daily_changes"] as const;
 export type ProjectCategory = (typeof PROJECT_CATEGORIES)[number];

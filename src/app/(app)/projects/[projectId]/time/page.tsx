@@ -11,6 +11,7 @@ import { getCtx } from "@/server/auth/session";
 import { getProject } from "@/server/services/pages";
 import { getProjectTime } from "@/server/services/time";
 import { canSeeTeamTime, listWorkingNow, type WorkingNow } from "@/server/services/team-time";
+import { listImportedTime } from "@/server/services/past-import";
 
 export const metadata: Metadata = { title: "Time on pages · RuyaFlow" };
 
@@ -54,9 +55,10 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
     );
 
   const now = new Date();
-  const [{ pages, people, taskPeople, doneWithoutStart }, working] = await Promise.all([
+  const [{ pages, people, taskPeople, doneWithoutStart }, working, imported] = await Promise.all([
     getProjectTime(ctx, projectId, now),
     listWorkingNow(ctx, projectId, now),
+    listImportedTime(ctx, projectId),
   ]);
   const idleMinutes = Math.round(idleStopMs() / 60_000);
 
@@ -301,7 +303,57 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
           </table>
         </div>
       </section>
+      {imported.length > 0 && <ImportedTimeTable rows={imported} />}
     </>
+  );
+}
+
+function ImportedTimeTable({ rows }: { rows: Awaited<ReturnType<typeof listImportedTime>> }) {
+  const total = rows.reduce((n, r) => n + r.minutes, 0);
+  return (
+    <section aria-labelledby="imported" className="mt-6">
+      <h2 id="imported" className="text-base font-bold">
+        Imported from past records · {formatDuration(total * 60_000)}
+      </h2>
+      <p className="mb-2 text-sm text-ink-muted">
+        Hours written down before RuyaFlow (spreadsheets, ProofHub…). Not clocked and not verified,
+        so they&rsquo;re kept out of the totals above.
+      </p>
+      <div className="overflow-x-auto rounded-2xl border bg-surface">
+        <table className="w-full text-[13px]">
+          <thead className="bg-surface-muted">
+            <tr>
+              <th className={th}>Page</th>
+              <th className={th}>Person</th>
+              <th className={th}>Role</th>
+              <th className={th}>Hours</th>
+              <th className={th}>Dates</th>
+              <th className={th}>Source</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {rows.map((r, i) => (
+              <tr key={i}>
+                <td className={td}>
+                  {r.pageKey ? `${r.pageKey} ${r.pageName ?? ""}` : "Whole project"}
+                </td>
+                <td className={td}>{r.person}</td>
+                <td className={td}>{r.role ?? "—"}</td>
+                <td className={td}>{formatDuration(r.minutes * 60_000)}</td>
+                <td className={td}>
+                  {r.startedOn || r.finishedOn
+                    ? `${r.startedOn ?? "…"} → ${r.finishedOn ?? "…"}`
+                    : "—"}
+                </td>
+                <td className={td}>
+                  <StatusChip tone="unknown" label={`Imported · ${r.source}`} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 

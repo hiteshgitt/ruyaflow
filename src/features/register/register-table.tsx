@@ -229,6 +229,14 @@ function PageCell({ row }: { row: RegisterRow }) {
           {row.key}
         </span>
         <span className="truncate font-semibold">{row.name}</span>
+        {row.importedAt && (
+          <span
+            title={`Brought in from past records${row.finishedOn ? ` · finished ${row.finishedOn}` : ""}`}
+            className="rounded-full border border-dashed px-1.5 text-[11px] font-semibold text-ink-muted"
+          >
+            Imported
+          </span>
+        )}
       </span>
       <span className="truncate text-xs text-ink-muted">{row.path}</span>
     </button>

@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 const LINKS = [
   { href: "/projects", label: "Projects" },
   { href: "/team", label: "Team" },
+  { href: "/reports", label: "Reports" },
 ] as const;
 
 // usePathname suspends under routes with an unknown dynamic param (e.g. /projects/[id]),

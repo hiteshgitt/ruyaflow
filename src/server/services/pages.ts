@@ -137,6 +137,8 @@ async function pageRows(ctx: Ctx, where: ReturnType<typeof and>) {
       dueDate: page.dueDate,
       acceptanceCriteria: page.acceptanceCriteria,
       updatedAt: page.updatedAt,
+      importedAt: page.importedAt,
+      finishedOn: page.finishedOn,
       designerId: page.designerId,
       developerId: page.developerId,
       qaId: page.qaId,
@@ -222,6 +224,8 @@ export async function listProjects(ctx: Ctx) {
       name: project.name,
       clientName: project.clientName,
       category: project.category,
+      status: project.status,
+      importSource: project.importSource,
     })
     .from(project)
     .where(eq(project.organizationId, ctx.organizationId))

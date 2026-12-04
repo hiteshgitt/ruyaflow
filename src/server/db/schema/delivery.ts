@@ -66,6 +66,10 @@ export const project = pgTable(
     baselineNote: text(),
     /** Who handles SEO; when in scope, pages need SEO details and sign-off before done. */
     seoOwner: seoOwnerEnum().notNull().default("not_in_scope"),
+    /** Where a past project came from (csv, json, manual, proofhub); null = made in RuyaFlow. */
+    importSource: text(),
+    /** When the project went live or finished (past projects). */
+    finishedOn: date(),
     ...timestamps,
   },
   (t) => [index().on(t.organizationId), index().on(t.organizationId, t.category)],
@@ -116,6 +120,10 @@ export const page = pgTable(
     nextAction: text(),
     dueDate: date(),
     acceptanceCriteria: text(),
+    /** Set for pages brought in from past records: their stage is history, not gate evidence. */
+    importedAt: timestamp({ withTimezone: true }),
+    startedOn: date(),
+    finishedOn: date(),
     /** Developer has submitted implementation for QA (development → qa gate). */
     implementationSubmittedAt: timestamp({ withTimezone: true }),
     /** Test scope defined for this page (development → qa gate). */
@@ -560,4 +568,33 @@ export const comment = pgTable(
     ...timestamps,
   },
   (t) => [index().on(t.organizationId), index().on(t.pageId)],
+);
+
+/**
+ * Hours from past records (spreadsheets, ProofHub…). Kept apart from timer sessions: never
+ * counted as clocked or verified time, always shown as "imported".
+ */
+export const importedTime = pgTable(
+  "imported_time",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    projectId: text()
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    pageId: text().references(() => page.id, { onDelete: "cascade" }),
+    /** Matched RuyaFlow person, when the record names one. */
+    userId: userRef(),
+    /** Name or email as written in the record. */
+    personName: text(),
+    role: text(),
+    minutes: integer().notNull(),
+    startedOn: date(),
+    finishedOn: date(),
+    source: text().notNull(),
+    note: text(),
+    createdById: userRef(),
+    ...timestamps,
+  },
+  (t) => [index().on(t.organizationId, t.projectId), index().on(t.organizationId, t.userId)],
 );

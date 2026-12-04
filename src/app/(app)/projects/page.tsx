@@ -1,4 +1,5 @@
-import { Plus } from "lucide-react";
+import { Plus, Upload } from "lucide-react";
+import Link from "next/link";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Scribble } from "@/components/scribble";
@@ -9,8 +10,6 @@ import { cn } from "@/lib/utils";
 import { can } from "@/server/auth/permissions";
 import { getCtx } from "@/server/auth/session";
 import { type ProjectSummary, listProjectSummaries } from "@/server/services/pages";
-import { teamTimeProjects } from "@/server/services/team-time";
-import { ExportTimeControls } from "@/features/time/export-controls";
 
 export const metadata: Metadata = { title: "Projects · RuyaFlow" };
 
@@ -29,10 +28,7 @@ export default function ProjectsPage() {
 
 async function ProjectGrid() {
   const { ctx, user } = await getCtx();
-  const [projects, timeProjects] = await Promise.all([
-    listProjectSummaries(ctx),
-    teamTimeProjects(ctx),
-  ]);
+  const projects = await listProjectSummaries(ctx);
   const manage = can(ctx, "project:manage");
   const firstName = user.name.trim().split(/\s+/)[0] || "there";
   return (
@@ -46,7 +42,18 @@ async function ProjectGrid() {
             Every page, backed by <Scribble>evidence</Scribble>.
           </h1>
         </div>
-        {manage && <NewProjectDialog />}
+        {manage && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/projects/import"
+              className="inline-flex h-10 items-center gap-2 rounded-full border bg-surface px-4 text-sm font-semibold hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none"
+            >
+              <Upload aria-hidden className="size-4" />
+              Import past projects
+            </Link>
+            <NewProjectDialog />
+          </div>
+        )}
       </div>
       {projects.length === 0 ? (
         <EmptyProjects manage={manage} />
@@ -54,18 +61,6 @@ async function ProjectGrid() {
         <>
           <PortfolioStats projects={projects} />
           <ProjectCategoryBrowser projects={projects} />
-          {timeProjects.length > 0 && (
-            <div className="mt-10">
-              <ExportTimeControls
-                baseHref="/reports/time"
-                scopeLabel={
-                  timeProjects.length === 1
-                    ? (timeProjects[0]?.name ?? "1 project")
-                    : `all ${timeProjects.length} projects you lead or manage`
-                }
-              />
-            </div>
-          )}
         </>
       )}
     </>
@@ -87,10 +82,12 @@ function PortfolioStats({ projects }: { projects: ProjectSummary[] }) {
   const bugs = sum((p) => p.openBugs?.total ?? 0);
   const severe = sum((p) => p.openBugs?.severe ?? 0);
 
+  const active = projects.filter((p) => p.status === "active" || p.status === "on_hold").length;
+  const past = projects.length - active;
   const tiles = [
     {
-      value: projects.length,
-      label: "active projects",
+      value: active,
+      label: past > 0 ? `active projects · ${past} past` : "active projects",
       className: "bg-brand-blue text-ink-inverse",
     },
     { value: inFlight, label: "pages in flight", className: "bg-brand-yellow text-on-brand" },
