@@ -134,7 +134,10 @@ export function RunningTaskChip() {
     if (!n) return;
     shownStops.current.add(n.id);
     setStopped({ id: n.id, title: n.title, body: n.body ?? "", target: lastTarget.current });
-    void showLocalNotice(n.title, n.body ?? "", n.href ?? "/");
+    void showLocalNotice(n.title, n.body ?? "", n.href ?? "/", {
+      sticky: true,
+      tag: "ruyaflow-idle",
+    });
   }, []);
 
   const signal = useCallback((): { signal: ActivitySignal; source: ActivitySource } => {
@@ -184,6 +187,8 @@ export function RunningTaskChip() {
             void showLocalNotice(
               "Are you still working?",
               `No activity on your computer. Your timer on ${r.data.pageKey} stops after ${r.data.idleStopMinutes} min with no activity.`,
+              `/projects/${r.data.projectId}?page=${r.data.pageId}`,
+              { sticky: true, tag: "ruyaflow-idle" },
             );
           }
         } else {
@@ -321,18 +326,39 @@ export function RunningTaskChip() {
     };
   }, [task, nudging]);
 
+  // Blink the tab title while away or after an idle stop, so it shows from any other tab.
+  const alerting = away || stopped !== null;
+  useEffect(() => {
+    if (!alerting) return;
+    const original = document.title;
+    const text = stopped ? "⏹ Timer stopped" : "⚠ Are you still working?";
+    let on = false;
+    const id = setInterval(() => {
+      on = !on;
+      document.title = on ? text : original;
+    }, 1000);
+    return () => {
+      clearInterval(id);
+      document.title = original;
+    };
+  }, [alerting, stopped]);
+
   useEffect(() => {
     if (!task || typeof Notification === "undefined") return;
     if (Notification.permission === "default") void Notification.requestPermission();
   }, [task]);
 
-  const run = (fn: () => Promise<{ ok: boolean; error?: string }>) =>
+  const run = (fn: () => Promise<{ ok: boolean; error?: string }>) => {
+    // Asked inside the click, so the browser shows the prompt (needed for alerts over other apps).
+    if (typeof Notification !== "undefined" && Notification.permission === "default")
+      void Notification.requestPermission();
     start(async () => {
       setError(null);
       const r = await fn();
       if (!r.ok) setError(r.error ?? "Something went wrong.");
       window.dispatchEvent(new Event(TASK_CHANGED_EVENT));
     });
+  };
 
   const pause = () => run(() => pauseWork());
   const startOn = (w: MyWorkItem) => run(() => startWork(w.target));
@@ -425,6 +451,40 @@ export function RunningTaskChip() {
   const floating = pip
     ? createPortal(
         <div className="flex h-full flex-col gap-3 p-4 text-sm">
+          {away && task && (
+            <div role="alert" className="rounded-xl bg-status-attention-soft p-3">
+              <p className="font-bold">Are you still working?</p>
+              <p className="text-xs">
+                No activity on your computer. This timer stops after {task.idleStopMinutes} min with
+                no activity.
+              </p>
+              <Button type="button" size="sm" className="mt-2 h-7" onClick={() => setAway(false)}>
+                I&rsquo;m working
+              </Button>
+            </div>
+          )}
+          {stopped && !task && (
+            <div role="alert" className="rounded-xl bg-status-negative-soft p-3">
+              <p className="font-bold">{stopped.title}</p>
+              <p className="text-xs">{stopped.body}</p>
+              {stopped.target && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="mt-2 h-7"
+                  disabled={pending}
+                  onClick={() => {
+                    const target = stopped.target;
+                    void markRead([stopped.id]);
+                    setStopped(null);
+                    if (target) run(() => startWork(target));
+                  }}
+                >
+                  I&rsquo;m back · restart timer
+                </Button>
+              )}
+            </div>
+          )}
           {task ? (
             <>
               <div className="min-w-0">

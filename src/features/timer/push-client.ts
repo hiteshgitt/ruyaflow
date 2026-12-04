@@ -76,12 +76,32 @@ export async function desktopAlertState(): Promise<"unsupported" | "blocked" | "
 }
 
 /** A local desktop notice (used for "no timer running" reminders). Falls back silently. */
-export async function showLocalNotice(title: string, body: string, href = "/") {
+/**
+ * A system notification from the open page. With `sticky`, it stays on screen (over any app)
+ * until the person clicks or closes it; clicking brings the RuyaFlow tab to the front.
+ */
+export async function showLocalNotice(
+  title: string,
+  body: string,
+  href = "/",
+  opts: { sticky?: boolean; tag?: string } = {},
+) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  const options = {
+    body,
+    tag: opts.tag ?? "ruyaflow-reminder",
+    requireInteraction: opts.sticky ?? false,
+    renotify: !!opts.sticky,
+    data: { href },
+  };
   const reg = await navigator.serviceWorker?.getRegistration("/");
   if (reg) {
-    await reg.showNotification(title, { body, tag: "ruyaflow-reminder", data: { href } });
+    await reg.showNotification(title, options);
     return;
   }
-  new Notification(title, { body, tag: "ruyaflow-reminder" });
+  const n = new Notification(title, options);
+  n.onclick = () => {
+    window.focus();
+    n.close();
+  };
 }
