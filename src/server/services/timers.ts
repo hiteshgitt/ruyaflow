@@ -611,6 +611,8 @@ export async function getMyRunningTask(ctx: Ctx) {
     activeMs: activeMs(sessions, now),
     lastSignOfLife: lastSignOfLife(row),
     activitySource: row.activitySource,
+    /** How long without activity before the server stops this timer. */
+    idleStopMinutes: Math.round(idleStopMs() / 60_000),
   };
 }
 

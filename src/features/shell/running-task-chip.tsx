@@ -13,6 +13,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { loadNotifications, markRead } from "@/features/notifications/actions";
 import { sendHeartbeat } from "@/features/register/actions";
 import { loadMyWork, pauseWork, startWork } from "@/features/timer/actions";
 import { showLocalNotice } from "@/features/timer/push-client";
@@ -98,6 +107,35 @@ export function RunningTaskChip() {
   const idleSince = useRef<number | null>(null);
   const lastNudge = useRef(0);
   const hasTask = useRef(false);
+  /** The "timer stopped — no activity" notice to show as a popup, once per notice. */
+  const [stopped, setStopped] = useState<{
+    id: string;
+    title: string;
+    body: string;
+    target: ServerRunningTask["target"] | null;
+  } | null>(null);
+  const lastTarget = useRef<ServerRunningTask["target"] | null>(null);
+  /** Warning while the computer reports no activity, before the server stops the timer. */
+  const [away, setAway] = useState(false);
+  const warned = useRef(false);
+  const shownStops = useRef(new Set<string>());
+
+  /** The timer vanished without the person pausing it: if it was the idle stop, say so. */
+  const checkIdleStop = useCallback(async () => {
+    const r = await loadNotifications();
+    if (!r.ok) return;
+    const n = r.data.rows.find(
+      (x) =>
+        x.kind === "timer.idle_stop" &&
+        !x.readAt &&
+        Date.now() - new Date(x.createdAt).getTime() < 30 * 60_000 &&
+        !shownStops.current.has(x.id),
+    );
+    if (!n) return;
+    shownStops.current.add(n.id);
+    setStopped({ id: n.id, title: n.title, body: n.body ?? "", target: lastTarget.current });
+    void showLocalNotice(n.title, n.body ?? "", n.href ?? "/");
+  }, []);
 
   const signal = useCallback((): { signal: ActivitySignal; source: ActivitySource } => {
     const d = detector.current;
@@ -121,6 +159,7 @@ export function RunningTaskChip() {
       hasTask.current = false;
       return;
     }
+    lastTarget.current = data.target;
     setTask({ ...data, runningSince: new Date(data.runningSince) });
     setBase({ ms: data.activeMs, at: Date.now() });
     hasTask.current = true;
@@ -134,7 +173,23 @@ export function RunningTaskChip() {
         const s = signal();
         const r = await sendHeartbeat(s);
         if (!r.ok) return;
+        const hadTask = hasTask.current;
         apply(r.data);
+        if (hadTask && !r.data) void checkIdleStop();
+        // Away from the computer with a timer running: warn once per idle spell.
+        if (r.data && s.signal === "idle") {
+          setAway(true);
+          if (!warned.current) {
+            warned.current = true;
+            void showLocalNotice(
+              "Are you still working?",
+              `No activity on your computer. Your timer on ${r.data.pageKey} stops after ${r.data.idleStopMinutes} min with no activity.`,
+            );
+          }
+        } else {
+          setAway(false);
+          warned.current = false;
+        }
         // "Forgot to start": active for a while, work assigned, nothing running.
         if (!r.data && s.signal === "active") {
           const t = Date.now();
@@ -158,7 +213,7 @@ export function RunningTaskChip() {
         // After a deploy, an old tab can hit a missing Server Action — don't break navigation.
       }
     });
-  }, [signal, apply]);
+  }, [signal, apply, checkIdleStop]);
 
   // Heartbeat loop. Background tabs are throttled to about one timer a minute, which the
   // server allows for (HEARTBEAT_MAX_GAP_MS), so this keeps running when the tab is hidden.
@@ -425,8 +480,96 @@ export function RunningTaskChip() {
       )
     : null;
 
+  const stopDialog = (
+    <Dialog
+      open={stopped !== null}
+      onOpenChange={(o) => {
+        if (o || !stopped) return;
+        void markRead([stopped.id]);
+        setStopped(null);
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{stopped?.title ?? "Timer stopped"}</DialogTitle>
+          <DialogDescription>{stopped?.body}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              if (stopped) void markRead([stopped.id]);
+              setStopped(null);
+            }}
+          >
+            OK
+          </Button>
+          {stopped?.target && (
+            <Button
+              type="button"
+              onClick={() => {
+                const target = stopped.target;
+                void markRead([stopped.id]);
+                setStopped(null);
+                if (!target) return;
+                start(async () => {
+                  const r = await startWork(target);
+                  if (!r.ok) setError(r.error);
+                  window.dispatchEvent(new Event(TASK_CHANGED_EVENT));
+                });
+              }}
+            >
+              I&rsquo;m back · restart timer
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+
+  const awayDialog = (
+    <Dialog open={away && task !== null} onOpenChange={(o) => !o && setAway(false)}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Are you still working?</DialogTitle>
+          <DialogDescription>
+            Your computer reports no keyboard or mouse activity. Your timer on {task?.pageKey}{" "}
+            {task?.title} stops by itself after {task?.idleStopMinutes ?? 30} min with no activity,
+            and the away time isn&rsquo;t counted.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setAway(false);
+              start(async () => {
+                const r = await pauseWork();
+                if (!r.ok) setError(r.error);
+                window.dispatchEvent(new Event(TASK_CHANGED_EVENT));
+              });
+            }}
+          >
+            Pause timer
+          </Button>
+          <Button type="button" onClick={() => setAway(false)}>
+            I&rsquo;m working
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+
   if (!task) {
-    if (work.length === 0) return floating;
+    if (work.length === 0)
+      return (
+        <>
+          {floating}
+          {stopDialog}
+        </>
+      );
     return (
       <>
         <div
@@ -452,6 +595,7 @@ export function RunningTaskChip() {
           </span>
         )}
         {floating}
+        {stopDialog}
       </>
     );
   }
@@ -517,6 +661,7 @@ export function RunningTaskChip() {
         </span>
       )}
       {floating}
+      {awayDialog}
     </>
   );
 }
