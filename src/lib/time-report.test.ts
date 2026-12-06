@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  type ImportedTimeRow,
   type TimeSessionRow,
   csvCell,
   minutes,
@@ -93,5 +94,54 @@ describe("CSV", () => {
     const [header, line] = csv.replace("﻿", "").trim().split("\r\n");
     expect(header?.startsWith("Project,Page ID,Page,Type,Work,Person")).toBe(true);
     expect(line).toContain(",running,Running now,30.0,no data,Computer,no,no,,");
+  });
+});
+
+describe("imported hours in exports", () => {
+  const past: ImportedTimeRow = {
+    project: "Manav Rachna Sports",
+    pageKey: "PG-001",
+    pageName: "Home",
+    pageStage: "done",
+    person: "Swapnil",
+    personEmail: "swapnil@example.com",
+    role: "qa",
+    minutes: 90,
+    startedOn: "2025-03-01",
+    finishedOn: "2025-03-20",
+    source: "csv",
+  };
+  const lines = (csv: string) => csv.replace("\uFEFF", "").trim().split("\r\n");
+
+  it("adds a separate column and never touches clocked or verified", () => {
+    const [header, home] = lines(timeReportCsv("pages", [row({})], [past]));
+    expect(header?.endsWith(",Imported from past records (min)")).toBe(true);
+    expect(home).toContain(",30.0,25.0,");
+    expect(home?.endsWith(",90.0")).toBe(true);
+  });
+
+  it("gives pages and people known only from past records their own row", () => {
+    const other = {
+      ...past,
+      pageKey: "PG-009",
+      pageName: "Old blog",
+      person: "Ex Dev",
+      personEmail: null,
+    };
+    const pages = lines(timeReportCsv("pages", [row({})], [past, other]));
+    expect(
+      pages.some((l) => l.startsWith("Manav Rachna Sports,PG-009,Old blog,done,Ex Dev,0,")),
+    ).toBe(true);
+    const people = lines(timeReportCsv("people", [], [other]));
+    expect(people[1]).toBe(
+      "Manav Rachna Sports,Ex Dev,,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0,0,0,0,90.0",
+    );
+  });
+
+  it("lists imported records as their own rows in the session view", () => {
+    const [, , imported] = lines(timeReportCsv("sessions", [row({})], [past]));
+    expect(imported).toBe(
+      "Manav Rachna Sports,PG-001,Home,Imported,qa,Swapnil,swapnil@example.com,2025-03-01,2025-03-20,Past records (csv),,,None,no,no,,,90.0",
+    );
   });
 });

@@ -29,7 +29,22 @@ export async function getBoss(): Promise<BossHandle | null> {
   if (globalForBoss.pgBossStarting) return globalForBoss.pgBossStarting;
 
   globalForBoss.pgBossStarting = (async () => {
-    const boss = new PgBoss(url);
+    const boss = new PgBoss({
+      connectionString: url,
+      // The production box is small: a busy moment (e.g. a build) can slow new connections.
+      connectionTimeoutMillis: 30_000,
+      max: 4,
+    });
+    // Without a listener, a dropped connection surfaces as an unhandled error. pg-boss retries
+    // on its own, so log one short line (at most once a minute) instead of a stack trace.
+    let lastLogged = 0;
+    boss.on("error", (e: unknown) => {
+      const now = Date.now();
+      if (now - lastLogged < 60_000) return;
+      lastLogged = now;
+      const msg = e instanceof Error ? e.message : String(e);
+      console.warn(`[jobs] ${msg.split("\n")[0]} (pg-boss will retry)`);
+    });
     await boss.start();
     await boss.createQueue(ESTIMATE_WARNING_QUEUE);
     await boss.createQueue(IDLE_STOP_QUEUE);

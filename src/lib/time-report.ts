@@ -26,6 +26,21 @@ export type TimeSessionRow = {
   adjustedBy: string | null;
 };
 
+/** Hours from past records (spreadsheets, ProofHub…): never clocked, never verified. */
+export type ImportedTimeRow = {
+  project: string;
+  pageKey: string | null;
+  pageName: string | null;
+  pageStage: string | null;
+  person: string;
+  personEmail: string | null;
+  role: string | null;
+  minutes: number;
+  startedOn: string | null;
+  finishedOn: string | null;
+  source: string;
+};
+
 export type TimeTotals = {
   sessions: number;
   clockedMs: number;
@@ -152,7 +167,11 @@ const END_LABEL: Record<string, string> = {
 export type ReportView = "sessions" | "pages" | "people";
 
 /** The CSV for one view. Times are ISO-8601 UTC so any spreadsheet reads them. */
-export function timeReportCsv(view: ReportView, rows: TimeSessionRow[]): string {
+export function timeReportCsv(
+  view: ReportView,
+  rows: TimeSessionRow[],
+  imported: ImportedTimeRow[] = [],
+): string {
   const totalsHeader = [
     "Sessions",
     "Clocked (min)",
@@ -166,8 +185,9 @@ export function timeReportCsv(view: ReportView, rows: TimeSessionRow[]): string 
     "Adjusted",
     "Stopped: no activity",
     "Running now",
+    "Imported from past records (min)",
   ];
-  const totalsCells = (t: TimeTotals) => [
+  const totalsCells = (t: TimeTotals, importedMin: number) => [
     t.sessions,
     minutes(t.clockedMs),
     minutes(t.verifiedMs),
@@ -180,25 +200,75 @@ export function timeReportCsv(view: ReportView, rows: TimeSessionRow[]): string 
     t.adjustedSessions,
     t.idleStops,
     t.running,
+    importedMin > 0 ? importedMin.toFixed(1) : "",
   ];
+  const sumBy = (key: (r: ImportedTimeRow) => string) => {
+    const m = new Map<string, number>();
+    for (const r of imported) m.set(key(r), (m.get(key(r)) ?? 0) + r.minutes);
+    return m;
+  };
 
-  if (view === "pages")
-    return toCsv(
-      ["Project", "Page ID", "Page", "Stage now", "People", ...totalsHeader],
-      totalsByPage(rows).map((p) => [
-        p.project,
-        p.pageKey,
-        p.pageName,
-        p.pageStage,
-        p.people,
-        ...totalsCells(p),
-      ]),
-    );
-  if (view === "people")
-    return toCsv(
-      ["Project", "Person", "Email", ...totalsHeader],
-      totalsByPerson(rows).map((p) => [p.project, p.person, p.personEmail, ...totalsCells(p)]),
-    );
+  if (view === "pages") {
+    const pageKey = (project: string, key: string | null) => `${project}\u0000${key ?? ""}`;
+    const extra = sumBy((r) => pageKey(r.project, r.pageKey));
+    const lines: (string | number | boolean | null)[][] = totalsByPage(rows).map((p) => [
+      p.project,
+      p.pageKey,
+      p.pageName,
+      p.pageStage,
+      p.people,
+      ...totalsCells(p, extra.get(pageKey(p.project, p.pageKey)) ?? 0),
+    ]);
+    // Pages known only from past records still get a row.
+    const seen = new Set(rows.map((r) => pageKey(r.project, r.pageKey)));
+    const done = new Set<string>();
+    for (const r of imported) {
+      const k = pageKey(r.project, r.pageKey);
+      if (seen.has(k) || done.has(k)) continue;
+      done.add(k);
+      const people = [
+        ...new Set(
+          imported.filter((x) => pageKey(x.project, x.pageKey) === k).map((x) => x.person),
+        ),
+      ]
+        .sort()
+        .join(", ");
+      lines.push([
+        r.project,
+        r.pageKey ?? "",
+        r.pageName ?? "Whole project",
+        r.pageStage ?? "",
+        people,
+        ...totalsCells(empty(), extra.get(k) ?? 0),
+      ]);
+    }
+    return toCsv(["Project", "Page ID", "Page", "Stage now", "People", ...totalsHeader], lines);
+  }
+  if (view === "people") {
+    const personKey = (project: string, email: string | null, name: string) =>
+      `${project}\u0000${email ?? `name:${name}`}`;
+    const extra = sumBy((r) => personKey(r.project, r.personEmail, r.person));
+    const lines: (string | number | boolean | null)[][] = totalsByPerson(rows).map((p) => [
+      p.project,
+      p.person,
+      p.personEmail,
+      ...totalsCells(p, extra.get(personKey(p.project, p.personEmail, p.person)) ?? 0),
+    ]);
+    const seen = new Set(rows.map((r) => personKey(r.project, r.personEmail, r.person)));
+    const done = new Set<string>();
+    for (const r of imported) {
+      const k = personKey(r.project, r.personEmail, r.person);
+      if (seen.has(k) || done.has(k)) continue;
+      done.add(k);
+      lines.push([
+        r.project,
+        r.person,
+        r.personEmail ?? "",
+        ...totalsCells(empty(), extra.get(k) ?? 0),
+      ]);
+    }
+    return toCsv(["Project", "Person", "Email", ...totalsHeader], lines);
+  }
   return toCsv(
     [
       "Project",
@@ -218,29 +288,54 @@ export function timeReportCsv(view: ReportView, rows: TimeSessionRow[]): string 
       "Adjusted",
       "Adjust reason",
       "Adjusted by",
+      "Imported from past records (min)",
     ],
-    rows.map((r) => [
-      r.project,
-      r.pageKey,
-      r.pageName,
-      KIND_LABEL[r.kind],
-      r.item,
-      r.person,
-      r.personEmail,
-      r.startedAt.toISOString(),
-      r.endedAt ? r.endedAt.toISOString() : "running",
-      r.endedAt ? (END_LABEL[r.endReason ?? ""] ?? r.endReason ?? "") : "Running now",
-      minutes(r.clockedMs),
-      r.verifiedMs === null ? "no data" : minutes(Math.min(r.verifiedMs, r.clockedMs)),
-      r.activityChecked === "system"
-        ? "Computer"
-        : r.activityChecked === "tab"
-          ? "RuyaFlow tab only"
-          : "None",
-      r.manual,
-      r.adjusted,
-      r.adjustReason,
-      r.adjustedBy,
-    ]),
+    [
+      ...rows.map((r) => [
+        r.project,
+        r.pageKey,
+        r.pageName,
+        KIND_LABEL[r.kind],
+        r.item,
+        r.person,
+        r.personEmail,
+        r.startedAt.toISOString(),
+        r.endedAt ? r.endedAt.toISOString() : "running",
+        r.endedAt ? (END_LABEL[r.endReason ?? ""] ?? r.endReason ?? "") : "Running now",
+        minutes(r.clockedMs),
+        r.verifiedMs === null ? "no data" : minutes(Math.min(r.verifiedMs, r.clockedMs)),
+        r.activityChecked === "system"
+          ? "Computer"
+          : r.activityChecked === "tab"
+            ? "RuyaFlow tab only"
+            : "None",
+        r.manual,
+        r.adjusted,
+        r.adjustReason,
+        r.adjustedBy,
+        "",
+      ]),
+      // Past hours: dates as written, no clocked or verified time.
+      ...imported.map((r) => [
+        r.project,
+        r.pageKey ?? "",
+        r.pageName ?? "Whole project",
+        "Imported",
+        r.role ?? "",
+        r.person,
+        r.personEmail ?? "",
+        r.startedOn ?? "",
+        r.finishedOn ?? "",
+        `Past records (${r.source})`,
+        "",
+        "",
+        "None",
+        false,
+        false,
+        "",
+        "",
+        r.minutes.toFixed(1),
+      ]),
+    ],
   );
 }

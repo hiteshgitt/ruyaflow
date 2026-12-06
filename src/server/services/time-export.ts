@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { type ReportView, timeReportCsv } from "@/lib/time-report";
 import { type Ctx, ForbiddenError } from "@/server/auth/permissions";
+import { listImportedTimeRows } from "./past-import";
 import { canSeeTeamTime, listTimeSessions, teamTimeProjects } from "./team-time";
 
 const query = z.object({
@@ -33,8 +34,11 @@ export async function exportProjectTime(
 ) {
   if (!(await canSeeTeamTime(ctx, projectId)))
     throw new ForbiddenError("project:manage", "Only PMs, BAs and team leads can export team time");
-  const rows = await listTimeSessions(ctx, [projectId], q);
-  return timeReportCsv(q.view, rows);
+  const [rows, imported] = await Promise.all([
+    listTimeSessions(ctx, [projectId], q),
+    listImportedTimeRows(ctx, [projectId], q),
+  ]);
+  return timeReportCsv(q.view, rows, imported);
 }
 
 /** CSV across every project whose team time the caller may see. */
@@ -42,10 +46,10 @@ export async function exportAllTime(ctx: Ctx, q: NonNullable<ReturnType<typeof p
   const projects = await teamTimeProjects(ctx);
   if (projects.length === 0)
     throw new ForbiddenError("project:manage", "Only PMs, BAs and team leads can export team time");
-  const rows = await listTimeSessions(
-    ctx,
-    projects.map((p) => p.id),
-    q,
-  );
-  return timeReportCsv(q.view, rows);
+  const ids = projects.map((p) => p.id);
+  const [rows, imported] = await Promise.all([
+    listTimeSessions(ctx, ids, q),
+    listImportedTimeRows(ctx, ids, q),
+  ]);
+  return timeReportCsv(q.view, rows, imported);
 }

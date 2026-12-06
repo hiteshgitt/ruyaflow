@@ -12,6 +12,7 @@ import {
   parseProjectStatus,
   parseStage,
 } from "@/lib/past-import";
+import type { ImportedTimeRow } from "@/lib/time-report";
 import { recordAudit } from "./audit";
 import { ValidationError } from "./errors";
 
@@ -378,4 +379,60 @@ export async function listOrgPeople(ctx: Ctx) {
     .innerJoin(user, eq(user.id, member.userId))
     .where(eq(member.organizationId, ctx.organizationId))
     .orderBy(user.name);
+}
+
+/**
+ * Imported hours for exports, in the given projects (already permission-checked by the caller).
+ * With a date range, only records whose finish (or start) day falls inside it; undated records
+ * appear only in all-time exports.
+ */
+export async function listImportedTimeRows(
+  ctx: Ctx,
+  projectIds: string[],
+  range: { from?: Date | null; to?: Date | null } = {},
+): Promise<ImportedTimeRow[]> {
+  if (projectIds.length === 0) return [];
+  const day = sql`(coalesce(${importedTime.finishedOn}, ${importedTime.startedOn})::timestamp at time zone 'UTC')`;
+  const rows = await db
+    .select({
+      project: project.name,
+      pageKey: page.key,
+      pageName: page.name,
+      pageStage: page.stage,
+      userName: user.name,
+      userEmail: user.email,
+      personName: importedTime.personName,
+      role: importedTime.role,
+      minutes: importedTime.minutes,
+      startedOn: importedTime.startedOn,
+      finishedOn: importedTime.finishedOn,
+      source: importedTime.source,
+    })
+    .from(importedTime)
+    .innerJoin(project, eq(project.id, importedTime.projectId))
+    .leftJoin(page, eq(page.id, importedTime.pageId))
+    .leftJoin(user, eq(user.id, importedTime.userId))
+    .where(
+      and(
+        eq(importedTime.organizationId, ctx.organizationId),
+        eq(project.organizationId, ctx.organizationId),
+        inArray(importedTime.projectId, projectIds),
+        range.from ? sql`${day} >= ${range.from.toISOString()}::timestamptz` : undefined,
+        range.to ? sql`${day} < ${range.to.toISOString()}::timestamptz` : undefined,
+      ),
+    )
+    .orderBy(project.name, page.key);
+  return rows.map((r) => ({
+    project: r.project,
+    pageKey: r.pageKey,
+    pageName: r.pageName,
+    pageStage: r.pageStage,
+    person: r.userName ?? r.personName ?? "Unknown",
+    personEmail: r.userEmail ?? (r.personName?.includes("@") ? r.personName : null),
+    role: r.role,
+    minutes: r.minutes,
+    startedOn: r.startedOn,
+    finishedOn: r.finishedOn,
+    source: r.source,
+  }));
 }

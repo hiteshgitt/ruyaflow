@@ -4,7 +4,12 @@ import type { Ctx } from "@/server/auth/permissions";
 import { db } from "@/server/db";
 import { importedTime, page, project, workItemSession } from "@/server/db/schema";
 import { ValidationError } from "@/server/services/errors";
-import { importPastProjects, listImportedTime } from "@/server/services/past-import";
+import {
+  importPastProjects,
+  listImportedTime,
+  listImportedTimeRows,
+} from "@/server/services/past-import";
+import { exportProjectTime } from "@/server/services/time-export";
 import { makeOrg, makeProject, makeUser } from "./fixtures";
 
 let orgId: string;
@@ -77,6 +82,45 @@ describe("importing past projects", () => {
       ),
     });
     expect(sessions).toEqual([]);
+  });
+
+  it("includes imported hours in exports, filtered by the record's dates", async () => {
+    const p = await db.query.project.findFirst({
+      where: and(eq(project.organizationId, orgId), eq(project.name, "Old Shop")),
+    });
+    const id = p?.id ?? "";
+    const csv = await exportProjectTime(pm, id, { view: "pages", from: null, to: null });
+    expect(csv).toContain("Imported from past records (min)");
+    expect(csv).toContain("Old Shop,PG-001,Home,done,");
+    // Home has dates (Feb–Apr 2025 project, no page dates → none); Contact neither: all-time only.
+    const all = await listImportedTimeRows(pm, [id]);
+    expect(all.length).toBe(3);
+    const ranged = await listImportedTimeRows(pm, [id], {
+      from: new Date("2025-01-01T00:00:00+05:30"),
+      to: new Date("2025-12-31T00:00:00+05:30"),
+    });
+    expect(ranged).toEqual([]);
+
+    await importPastProjects(
+      pm,
+      [{ project: "Dated Site", page: "Home", pageFinish: "15/06/2025", qaHours: "1.5" }],
+      "csv",
+      { dryRun: false },
+    );
+    const dated = await db.query.project.findFirst({
+      where: and(eq(project.organizationId, orgId), eq(project.name, "Dated Site")),
+    });
+    const june = await listImportedTimeRows(pm, [dated?.id ?? ""], {
+      from: new Date("2025-06-15T00:00:00+05:30"),
+      to: new Date("2025-06-16T00:00:00+05:30"),
+    });
+    expect(june.map((r) => [r.pageName, r.minutes, r.finishedOn])).toEqual([
+      ["Home", 90, "2025-06-15"],
+    ]);
+    const july = await listImportedTimeRows(pm, [dated?.id ?? ""], {
+      from: new Date("2025-07-01T00:00:00+05:30"),
+    });
+    expect(july).toEqual([]);
   });
 
   it("adds new pages to a project with the same name and skips pages already there", async () => {
