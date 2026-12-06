@@ -1,11 +1,10 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Ctx } from "@/server/auth/permissions";
 import { db } from "@/server/db";
-import { importedTime, page, project } from "@/server/db/schema";
+import { importedTime, page, project, workItemSession } from "@/server/db/schema";
 import { ValidationError } from "@/server/services/errors";
 import { importPastProjects, listImportedTime } from "@/server/services/past-import";
-import { getProjectTime } from "@/server/services/time";
 import { makeOrg, makeProject, makeUser } from "./fixtures";
 
 let orgId: string;
@@ -71,8 +70,13 @@ describe("importing past projects", () => {
     const imported = await listImportedTime(pm, p?.id ?? "");
     expect(imported.reduce((n, r) => n + r.minutes, 0)).toBe(12.5 * 60 + 4 * 60 + 120);
     expect(imported.find((r) => r.role === "designer")?.person).toBe("someone@elsewhere.com");
-    const time = await getProjectTime(pm, p?.id ?? "");
-    expect(time.people.every((x) => x.activeMs === 0)).toBe(true);
+    const sessions = await db.query.workItemSession.findMany({
+      where: inArray(
+        workItemSession.pageId,
+        pages.map((x) => x.id),
+      ),
+    });
+    expect(sessions).toEqual([]);
   });
 
   it("adds new pages to a project with the same name and skips pages already there", async () => {
