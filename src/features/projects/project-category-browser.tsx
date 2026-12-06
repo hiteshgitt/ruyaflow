@@ -17,6 +17,11 @@ import type { ProjectSummary } from "@/server/services/pages";
 const FILTERS = ["all", ...PROJECT_CATEGORIES] as const;
 
 const categoryParam = parseAsStringLiteral(FILTERS).withDefault("all");
+const SHOW = ["current", "past"] as const;
+const showParam = parseAsStringLiteral(SHOW).withDefault("current");
+
+/** Finished or archived (including imported history) vs. work still going. */
+const isPast = (p: ProjectSummary) => p.status === "completed" || p.status === "archived";
 
 /** Stage bar fills: a calm ink ramp that ends in green at done. Counts are always written out too. */
 const STAGE_FILL: Record<Stage, string> = {
@@ -33,16 +38,49 @@ const STAGE_FILL: Record<Stage, string> = {
  */
 export function ProjectCategoryBrowser({ projects }: { projects: ProjectSummary[] }) {
   const [filter, setFilter] = useQueryState("category", categoryParam);
+  const [show, setShow] = useQueryState("show", showParam);
+  const pastCount = projects.filter(isPast).length;
+  const inView = projects.filter((p) => (show === "past" ? isPast(p) : !isPast(p)));
   const counts = Object.fromEntries(
-    PROJECT_CATEGORIES.map((c) => [c, projects.filter((p) => p.category === c).length]),
+    PROJECT_CATEGORIES.map((c) => [c, inView.filter((p) => p.category === c).length]),
   ) as Record<ProjectCategory, number>;
-  const visible = filter === "all" ? projects : projects.filter((p) => p.category === filter);
+  const visible = filter === "all" ? inView : inView.filter((p) => p.category === filter);
 
   return (
     <>
       <div className="mt-12 flex flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
-          <h2 className="text-xl font-extrabold tracking-tight">Projects</h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-xl font-extrabold tracking-tight">
+              {show === "past" ? "Past projects" : "Projects"}
+            </h2>
+            {(pastCount > 0 || show === "past") && (
+              <div
+                role="group"
+                aria-label="Current or past projects"
+                className="flex gap-1 rounded-full border bg-surface p-0.5 text-xs font-semibold"
+              >
+                {SHOW.map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    aria-pressed={show === v}
+                    onClick={() => void setShow(v === "current" ? null : v)}
+                    className={cn(
+                      "rounded-full px-3 py-1 transition-colors focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none",
+                      show === v
+                        ? "bg-ink text-ink-inverse"
+                        : "text-ink-muted hover:bg-surface-muted hover:text-ink",
+                    )}
+                  >
+                    {v === "current"
+                      ? `Current ${projects.length - pastCount}`
+                      : `Past ${pastCount}`}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <p className="text-sm text-ink-muted tabular-nums">
             {visible.length} {visible.length === 1 ? "project" : "projects"}
             {filter !== "all" ? ` · ${PROJECT_CATEGORY_LABEL[filter]}` : ""}
@@ -55,7 +93,7 @@ export function ProjectCategoryBrowser({ projects }: { projects: ProjectSummary[
         >
           {FILTERS.map((f) => {
             const selected = filter === f;
-            const count = f === "all" ? projects.length : counts[f];
+            const count = f === "all" ? inView.length : counts[f];
             const label = f === "all" ? "All" : PROJECT_CATEGORY_LABEL[f];
             return (
               <button
@@ -81,7 +119,9 @@ export function ProjectCategoryBrowser({ projects }: { projects: ProjectSummary[
 
       {visible.length === 0 ? (
         <p className="mt-4 rounded-2xl border border-dashed px-4 py-10 text-center text-sm text-ink-muted">
-          No projects in this category yet.
+          {show === "past"
+            ? "No finished or imported projects here yet."
+            : "No projects in this category yet."}
         </p>
       ) : (
         <ul className="mt-4 grid gap-4 md:grid-cols-2">
@@ -118,7 +158,16 @@ function ProjectCard({ project: p }: { project: ProjectSummary }) {
         </span>
       </div>
 
-      <StatusChip tone="neutral" label={PROJECT_CATEGORY_LABEL[p.category]} />
+      <div className="flex flex-wrap gap-2">
+        <StatusChip tone="neutral" label={PROJECT_CATEGORY_LABEL[p.category]} />
+        {isPast(p) && (
+          <StatusChip
+            tone={p.status === "completed" ? "positive" : "neutral"}
+            label={p.status === "completed" ? "Completed" : "Archived"}
+          />
+        )}
+        {p.importSource && <StatusChip tone="unknown" label="Imported" />}
+      </div>
 
       {p.pageCount === 0 ? (
         <p className="rounded-xl border border-dashed px-3 py-2.5 text-sm text-ink-muted">
