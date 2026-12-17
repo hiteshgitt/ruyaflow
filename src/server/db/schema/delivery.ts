@@ -25,6 +25,7 @@ import {
   changeRequestTypeEnum,
   checklistKindEnum,
   checkRunStatusEnum,
+  clientReviewStatusEnum,
   checkRunTriggerEnum,
   checkStatusEnum,
   defectSeverityEnum,
@@ -689,9 +690,59 @@ export const comment = pgTable(
     /** Client reviewers only ever receive `client` comments (filtered in the query). */
     visibility: visibilityEnum().notNull().default("internal"),
     mentions: jsonb().$type<string[]>().notNull().default([]),
+    /** The client review this was posted in (client feedback thread). */
+    clientReviewId: text().references((): AnyPgColumn => clientReview.id, {
+      onDelete: "set null",
+    }),
+    /** Where on the page, in the client's words ("hero", "pricing table"). */
+    section: text(),
+    /** Set when the team logged this feedback as a change request. */
+    changeRequestId: text().references((): AnyPgColumn => changeRequest.id, {
+      onDelete: "set null",
+    }),
     ...timestamps,
   },
-  (t) => [index().on(t.organizationId), index().on(t.pageId)],
+  (t) => [index().on(t.organizationId), index().on(t.pageId), index().on(t.clientReviewId)],
+);
+
+/**
+ * A page's staging build shared with the client. Bound to that build version: a newer build
+ * supersedes an open review, so a client can never approve something other than what they saw.
+ */
+export const clientReview = pgTable(
+  "client_review",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    projectId: text()
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    pageId: text()
+      .notNull()
+      .references(() => page.id, { onDelete: "cascade" }),
+    artifactVersionId: text()
+      .notNull()
+      .references(() => artifactVersion.id, { onDelete: "cascade" }),
+    url: text().notNull(),
+    buildVersion: integer().notNull(),
+    status: clientReviewStatusEnum().notNull().default("open"),
+    /** Note to the client from whoever shared it. */
+    message: text(),
+    sharedById: userRef(),
+    decidedById: userRef(),
+    decidedAt: timestamp({ withTimezone: true }),
+    approvalId: text().references(() => approval.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [
+    index().on(t.organizationId),
+    index().on(t.projectId, t.status),
+    index().on(t.pageId),
+    // At most one open review per page.
+    uniqueIndex("client_review_one_open_per_page")
+      .on(t.pageId)
+      .where(sql`${t.status} = 'open'`),
+  ],
 );
 
 /**

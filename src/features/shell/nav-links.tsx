@@ -5,33 +5,41 @@ import { usePathname } from "next/navigation";
 import { Suspense } from "react";
 import { cn } from "@/lib/utils";
 
-const LINKS = [
+type NavLink = { href: string; label: string };
+
+const TEAM_LINKS: NavLink[] = [
   { href: "/projects", label: "Projects" },
   { href: "/team", label: "Team" },
   { href: "/reports", label: "Reports" },
-] as const;
+];
+/** Client reviewers: their review inbox first; no team or reports pages. */
+const CLIENT_LINKS: NavLink[] = [
+  { href: "/review", label: "Reviews" },
+  { href: "/projects", label: "Projects" },
+];
 
 // usePathname suspends under routes with an unknown dynamic param (e.g. /projects/[id]),
 // so the links prerender without an active state and highlight once the path resolves.
-export function NavLinks() {
+export function NavLinks({ client = false }: { client?: boolean }) {
+  const links = client ? CLIENT_LINKS : TEAM_LINKS;
   return (
-    <Suspense fallback={<NavList pathname={null} />}>
-      <ActiveNavList />
+    <Suspense fallback={<NavList links={links} pathname={null} />}>
+      <ActiveNavList links={links} />
     </Suspense>
   );
 }
 
-function ActiveNavList() {
-  return <NavList pathname={usePathname()} />;
+function ActiveNavList({ links }: { links: NavLink[] }) {
+  return <NavList links={links} pathname={usePathname()} />;
 }
 
-function NavList({ pathname }: { pathname: string | null }) {
+function NavList({ links, pathname }: { links: NavLink[]; pathname: string | null }) {
   return (
     <nav
       aria-label="Workspace"
       className="flex gap-1 rounded-full border bg-surface/70 p-1 text-sm font-semibold"
     >
-      {LINKS.map((l) => {
+      {links.map((l) => {
         const active =
           pathname !== null && (pathname === l.href || pathname.startsWith(`${l.href}/`));
         return (

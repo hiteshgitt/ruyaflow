@@ -14,6 +14,7 @@ import {
 import type { ApprovalDecision, ApprovalScope } from "@/server/db/schema/enums";
 import { projectCtx } from "./access";
 import { recordAudit } from "./audit";
+import { supersedeOpenReviews } from "./client-reviews";
 import { NotFoundError, ValidationError } from "./errors";
 
 const APPROVAL_CAP: Record<ApprovalScope, Capability> = {
@@ -94,6 +95,8 @@ export async function invalidateForNewVersion(
   }
 
   if (a.kind === "build") {
+    // The client can't approve a build that is no longer the one on staging.
+    await supersedeOpenReviews(tx, ctx.organizationId, a, newVersionId);
     const reset = await tx
       .update(checklistItem)
       .set({ status: "unrun", checkedAt: null, checkedById: null })

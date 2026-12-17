@@ -120,6 +120,15 @@ export type CheckRunStatus = (typeof CHECK_RUN_STATUSES)[number];
 /** Why a run started: a new staging link, or someone pressed "Run checks". */
 export const CHECK_RUN_TRIGGERS = ["new_build", "manual"] as const;
 export type CheckRunTrigger = (typeof CHECK_RUN_TRIGGERS)[number];
+/** A page build shared with the client: open until they decide, or a newer build supersedes it. */
+export const CLIENT_REVIEW_STATUSES = [
+  "open",
+  "approved",
+  "changes_requested",
+  "superseded",
+  "withdrawn",
+] as const;
+export type ClientReviewStatus = (typeof CLIENT_REVIEW_STATUSES)[number];
 export const VISIBILITIES = ["internal", "client"] as const;
 export const ACTOR_TYPES = ["user", "automation", "ai"] as const;
 export type ActorType = (typeof ACTOR_TYPES)[number];
@@ -168,6 +177,7 @@ export const changeRequestStatusEnum = pgEnum("change_request_status", CHANGE_RE
 export const documentCategoryEnum = pgEnum("document_category", DOCUMENT_CATEGORIES);
 export const checkRunStatusEnum = pgEnum("check_run_status", CHECK_RUN_STATUSES);
 export const checkRunTriggerEnum = pgEnum("check_run_trigger", CHECK_RUN_TRIGGERS);
+export const clientReviewStatusEnum = pgEnum("client_review_status", CLIENT_REVIEW_STATUSES);
 export const visibilityEnum = pgEnum("visibility", VISIBILITIES);
 export const actorTypeEnum = pgEnum("actor_type", ACTOR_TYPES);
 export const aiDispositionEnum = pgEnum("ai_disposition", AI_DISPOSITIONS);

@@ -28,7 +28,9 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
               wordmarkClassName="hidden sm:inline"
             />
           </Link>
-          <NavLinks />
+          <Suspense fallback={<Skeleton className="h-9 w-56 rounded-full" />}>
+            <RoleNav />
+          </Suspense>
           <div className="ml-auto flex items-center gap-2">
             <RunningTaskChip />
             <Suspense fallback={<Skeleton className="size-9 rounded-full" />}>
@@ -45,6 +47,11 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
       </main>
     </div>
   );
+}
+
+async function RoleNav() {
+  const { ctx } = await getCtx();
+  return <NavLinks client={ctx.role === "client_reviewer"} />;
 }
 
 async function Account() {

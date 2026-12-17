@@ -9,6 +9,7 @@ import { ProjectCategoryBrowser } from "@/features/projects/project-category-bro
 import { cn } from "@/lib/utils";
 import { can } from "@/server/auth/permissions";
 import { getCtx } from "@/server/auth/session";
+import { listMyReviews } from "@/server/services/client-reviews";
 import { type ProjectSummary, listProjectSummaries } from "@/server/services/pages";
 
 export const metadata: Metadata = { title: "Projects · RuyaFlow" };
@@ -31,8 +32,22 @@ async function ProjectGrid() {
   const projects = await listProjectSummaries(ctx);
   const manage = can(ctx, "project:manage");
   const firstName = user.name.trim().split(/\s+/)[0] || "there";
+  // Clients land here after sign-in: point them at what is waiting for their decision.
+  const waiting =
+    ctx.role === "client_reviewer"
+      ? (await listMyReviews(ctx)).filter((r) => r.status === "open").length
+      : 0;
   return (
     <>
+      {waiting > 0 && (
+        <Link
+          href="/review"
+          className="mb-6 flex items-center justify-between gap-3 rounded-2xl border bg-status-attention-soft px-4 py-3 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none"
+        >
+          {waiting} {waiting === 1 ? "page is" : "pages are"} waiting for your review
+          <span className="underline underline-offset-4">Open reviews</span>
+        </Link>
+      )}
       <div className="flex animate-rise flex-wrap items-end justify-between gap-6">
         <div>
           <p className="text-sm font-semibold text-ink-muted">

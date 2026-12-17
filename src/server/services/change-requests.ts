@@ -135,44 +135,56 @@ export async function createChangeRequest(
 ) {
   const scoped = await projectCtx(ctx, projectId);
   assertCan(scoped, "change:write");
+  return db.transaction((tx) => insertChangeRequest(tx, scoped, projectId, input, estimate));
+}
+
+/**
+ * Insert a change request inside the caller's transaction. The caller has already resolved
+ * `scoped` for this project and checked `change:write`.
+ */
+export async function insertChangeRequest(
+  tx: Tx,
+  scoped: Ctx,
+  projectId: string,
+  input: CrInput,
+  estimate?: CrEstimate | null,
+) {
   const v = cleanInput(input);
   const e = estimate ? cleanEstimate(estimate) : null;
-  return db.transaction(async (tx) => {
-    await assertPagesInProject(tx, ctx, projectId, v.pageIds);
-    const [counter] = await tx
-      .update(project)
-      .set({ nextChangeNumber: sql`${project.nextChangeNumber} + 1` })
-      .where(and(eq(project.id, projectId), eq(project.organizationId, ctx.organizationId)))
-      .returning({ next: project.nextChangeNumber });
-    if (!counter) throw new NotFoundError("Project");
-    const key = `CR-${String(counter.next - 1).padStart(3, "0")}`;
-    const now = new Date();
-    const [cr] = await tx
-      .insert(changeRequest)
-      .values({
-        organizationId: ctx.organizationId,
-        projectId,
-        key,
-        title: v.title,
-        type: v.type,
-        source: v.source,
-        description: v.description,
-        requestedByName: v.requestedByName,
-        requestedById: ctx.userId,
-        ...(e ? { ...e, estimatedById: ctx.userId, estimatedAt: now } : {}),
-      })
-      .returning();
-    if (!cr) throw new Error("Insert failed");
-    await setPages(tx, ctx, cr.id, v.pageIds);
-    await recordAudit(tx, scoped, {
-      entity: "change_request",
-      entityId: cr.id,
-      action: "change_request.create",
+  await assertPagesInProject(tx, scoped, projectId, v.pageIds);
+  const [counter] = await tx
+    .update(project)
+    .set({ nextChangeNumber: sql`${project.nextChangeNumber} + 1` })
+    .where(and(eq(project.id, projectId), eq(project.organizationId, scoped.organizationId)))
+    .returning({ next: project.nextChangeNumber });
+  if (!counter) throw new NotFoundError("Project");
+  const key = `CR-${String(counter.next - 1).padStart(3, "0")}`;
+  const now = new Date();
+  const [cr] = await tx
+    .insert(changeRequest)
+    .values({
+      organizationId: scoped.organizationId,
       projectId,
-      after: { key, ...v, estimate: e },
-    });
-    return cr;
+      key,
+      title: v.title,
+      type: v.type,
+      source: v.source,
+      description: v.description,
+      requestedByName: v.requestedByName,
+      requestedById: scoped.userId,
+      ...(e ? { ...e, estimatedById: scoped.userId, estimatedAt: now } : {}),
+    })
+    .returning();
+  if (!cr) throw new Error("Insert failed");
+  await setPages(tx, scoped, cr.id, v.pageIds);
+  await recordAudit(tx, scoped, {
+    entity: "change_request",
+    entityId: cr.id,
+    action: "change_request.create",
+    projectId,
+    after: { key, ...v, estimate: e },
   });
+  return cr;
 }
 
 /** Edit what was asked and which pages it touches — only while still open. */

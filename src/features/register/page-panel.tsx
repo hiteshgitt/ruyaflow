@@ -90,6 +90,7 @@ import { TASK_CHANGED_EVENT } from "@/features/shell/running-task-chip";
 import { addMissed, pauseWork, startWork } from "@/features/timer/actions";
 import { addPageAssignee, assignPageRole, removePageAssignee } from "@/features/projects/actions";
 import { LEAD_LABEL, PAGE_ROLE_SLOTS, type PageRoleSlot, SLOT_LABEL, stageSlot } from "@/lib/team";
+import { PageClientReviewSection } from "@/features/client-review/page-client-review";
 import { AutomatedChecks } from "./automated-checks";
 import { SourceTip } from "./cells";
 import { selectedPageParam } from "./search-params";
@@ -556,6 +557,14 @@ function PanelBody({ detail, onChanged }: { detail: PageDetail; onChanged: () =>
                 </Section>
                 <Section title="Internal review · on the staging version">
                   <ApprovalList approvals={e.internalApprovals} current={e.buildVersionId} />
+                </Section>
+                <Section title="Client review · on the staging version">
+                  <PageClientReviewSection
+                    pageId={page.id}
+                    projectId={page.projectId}
+                    buildUrl={page.buildUrl}
+                    onChanged={onChanged}
+                  />
                 </Section>
                 {seoInScope && (
                   <Section title="SEO sign-off · on the staging version">
