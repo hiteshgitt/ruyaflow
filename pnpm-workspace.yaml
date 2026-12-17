@@ -7,6 +7,16 @@ onlyBuiltDependencies:
 overrides:
   # GHSA-67mh-4wv8-2f99: drizzle-kit pulls a legacy esbuild via @esbuild-kit
   "esbuild@<0.25.0": "^0.25.12"
+  # GHSA-p4f5-76q4-ffq7 (critical): vite dev server exposure, via vitest (also pulled by better-auth)
+  "vite@<8.3.7": "8.3.8"
+  # GHSA-rfgr-cjwv-66j6 (moderate): semver ReDoS, via next > sharp / styled-jsx
+  "semver@>=7.0.0 <7.8.6": "^7.8.6"
+  "semver@>=6.0.0 <6.3.2": "^6.3.2"
+  # GHSA-ghv9-86vm-4v8m (critical), GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (high): cross-spawn
+  # command/argument injection on Windows, via eslint (dev only)
+  "cross-spawn@>=7.0.0 <7.1.1": "^7.1.2"
+  # GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4 (moderate): minimatch, via eslint (dev only)
+  "minimatch@>=10.0.0 <11.0.8": "^11.0.13"
 peerDependencyRules:
   allowedVersions:
     eslint: "10"
