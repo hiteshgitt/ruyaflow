@@ -1,9 +1,19 @@
-import { Bug, ChevronLeft, CircleAlert, Clock, FileDiff, FileText, Users } from "lucide-react";
+import {
+  Bug,
+  ChevronLeft,
+  CircleAlert,
+  Clock,
+  FileDiff,
+  FileText,
+  ListChecks,
+  Users,
+} from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LiveRefresh } from "@/components/live-refresh";
 import { StatusChip } from "@/components/status-chip";
 import { AddPagesDialog } from "@/features/projects/add-pages-dialog";
 import { ProjectCategorySelect } from "@/features/projects/project-category-select";
@@ -81,7 +91,8 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
             )}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {internal && <LiveRefresh />}
           {internal && (
             <Button variant="outline" asChild>
               <Link href={`/projects/${projectId}/bugs`}>
@@ -103,6 +114,14 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
               <Link href={`/projects/${projectId}/documents`}>
                 <FileText aria-hidden />
                 Documents
+              </Link>
+            </Button>
+          )}
+          {internal && (
+            <Button variant="outline" asChild>
+              <Link href={`/projects/${projectId}/accountability`}>
+                <ListChecks aria-hidden />
+                Who owes what
               </Link>
             </Button>
           )}

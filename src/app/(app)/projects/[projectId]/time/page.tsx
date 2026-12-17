@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { StatusChip } from "@/components/status-chip";
+import { LiveRefresh } from "@/components/live-refresh";
 import { Skeleton } from "@/components/ui/skeleton";
 import { STAGE_LABEL } from "@/lib/display";
 import { TIMED_STAGES, formatActive, formatDuration, idleStopMs } from "@/lib/time";
@@ -65,7 +66,10 @@ async function Time({ params }: { params: Promise<{ projectId: string }> }) {
   return (
     <>
       {back}
-      <h1 className="mt-2 text-xl font-extrabold tracking-tight">Time on pages</h1>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-extrabold tracking-tight">Time on pages</h1>
+        <LiveRefresh />
+      </div>
       <p className="mt-1 max-w-3xl text-sm text-ink-muted">
         Two clocks: <strong className="font-semibold text-ink">cycle time</strong> is calendar
         elapsed in each stage (waiting and weekends count).{" "}
