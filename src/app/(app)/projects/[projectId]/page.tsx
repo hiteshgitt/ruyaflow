@@ -1,4 +1,4 @@
-import { Bug, ChevronLeft, CircleAlert, Clock, FileText, Users } from "lucide-react";
+import { Bug, ChevronLeft, CircleAlert, Clock, FileDiff, FileText, Users } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -87,6 +87,14 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
               <Link href={`/projects/${projectId}/bugs`}>
                 <Bug aria-hidden />
                 Bug sheet
+              </Link>
+            </Button>
+          )}
+          {internal && (
+            <Button variant="outline" asChild>
+              <Link href={`/projects/${projectId}/changes`}>
+                <FileDiff aria-hidden />
+                Changes
               </Link>
             </Button>
           )}

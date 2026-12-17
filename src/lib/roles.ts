@@ -26,6 +26,7 @@ export const ROLE_OPTIONS: readonly {
       "Name team leads and assign anyone to any page",
       "Do the internal review and mark pages done",
       "Approve or reject gate exceptions",
+      "Authorize or reject change requests",
       "Add people to projects and invite team members",
       "See the QA & developer bug report",
     ],
@@ -36,6 +37,7 @@ export const ROLE_OPTIONS: readonly {
     description: "Sitemap, plan, staffing and design approval",
     can: [
       "Add the sitemap pages and upload plan documents",
+      "Log change requests and estimate their impact",
       "Add designers, developers, QA and SEO to projects and name team leads",
       "Assign the designer, developer, QA and SEO person on each page",
       "Approve designs so pages can go into development",

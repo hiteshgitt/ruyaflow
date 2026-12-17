@@ -90,6 +90,7 @@ import { TASK_CHANGED_EVENT } from "@/features/shell/running-task-chip";
 import { addMissed, pauseWork, startWork } from "@/features/timer/actions";
 import { addPageAssignee, assignPageRole, removePageAssignee } from "@/features/projects/actions";
 import { LEAD_LABEL, PAGE_ROLE_SLOTS, type PageRoleSlot, SLOT_LABEL, stageSlot } from "@/lib/team";
+import { AutomatedChecks } from "./automated-checks";
 import { SourceTip } from "./cells";
 import { selectedPageParam } from "./search-params";
 
@@ -467,6 +468,9 @@ function PanelBody({ detail, onChanged }: { detail: PageDetail; onChanged: () =>
                   >
                     Open bug sheet for {page.key}
                   </Link>
+                </Section>
+                <Section title="Automated checks">
+                  <AutomatedChecks pageId={page.id} buildUrl={page.buildUrl} />
                 </Section>
                 <Section title="QA sign-off checklist">
                   <ChecklistEditor

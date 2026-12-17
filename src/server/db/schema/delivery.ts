@@ -20,9 +20,12 @@ import {
   approvalDecisionEnum,
   approvalScopeEnum,
   artifactKindEnum,
+  changeRequestSourceEnum,
   changeRequestStatusEnum,
   changeRequestTypeEnum,
   checklistKindEnum,
+  checkRunStatusEnum,
+  checkRunTriggerEnum,
   checkStatusEnum,
   defectSeverityEnum,
   defectStatusEnum,
@@ -60,6 +63,8 @@ export const project = pgTable(
     /** Prefix + counter for human page keys (PG-001). */
     pageKeyPrefix: text().notNull().default("PG"),
     nextPageNumber: integer().notNull().default(1),
+    /** Counter for change request keys (CR-001). */
+    nextChangeNumber: integer().notNull().default(1),
     /** Baseline scope/criteria approved — the intake gate. */
     baselineApprovedAt: timestamp({ withTimezone: true }),
     /** The BA who recorded the client's sign-off on the plan & sitemap, and how it was given. */
@@ -152,6 +157,10 @@ export const workItem = pgTable(
     done: boolean().notNull().default(false),
     /** Out of scope — removed from denominators and listed, never counted as done. */
     excluded: boolean().notNull().default(false),
+    /** Set when the task was created by authorizing a change request. */
+    changeRequestId: text().references((): AnyPgColumn => changeRequest.id, {
+      onDelete: "set null",
+    }),
     /** First time someone pressed Start — not used for duration (sessions are). */
     startedAt: timestamp({ withTimezone: true }),
     startedById: userRef(),
@@ -335,6 +344,54 @@ export const checklistItem = pgTable(
     ...timestamps,
   },
   (t) => [index().on(t.organizationId), index().on(t.pageId, t.kind)],
+);
+
+/**
+ * One automated check of a page's staging build. Bound to the build version it ran on, so a new
+ * build makes older runs stale instead of silently carrying their results forward.
+ */
+export const checkRun = pgTable(
+  "check_run",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    projectId: text()
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    pageId: text()
+      .notNull()
+      .references(() => page.id, { onDelete: "cascade" }),
+    artifactVersionId: text().references(() => artifactVersion.id, { onDelete: "set null" }),
+    url: text().notNull(),
+    status: checkRunStatusEnum().notNull().default("queued"),
+    trigger: checkRunTriggerEnum().notNull(),
+    /** Null when automation started it (a new staging link). */
+    requestedById: userRef(),
+    /** Why the whole run could not complete (e.g. worker crash); per-check reasons live on results. */
+    error: text(),
+    startedAt: timestamp({ withTimezone: true }),
+    finishedAt: timestamp({ withTimezone: true }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index().on(t.organizationId), index().on(t.pageId, t.createdAt)],
+);
+
+/** One check's outcome in a run. `unavailable` = could not be evaluated, never "failed". */
+export const checkResult = pgTable(
+  "check_result",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    runId: text()
+      .notNull()
+      .references(() => checkRun.id, { onDelete: "cascade" }),
+    code: text().notNull(),
+    status: checkStatusEnum().notNull(),
+    summary: text().notNull(),
+    /** Specific findings (offending URLs, missing headers…), capped in size by the runner. */
+    details: jsonb().$type<string[]>().notNull().default([]),
+  },
+  (t) => [index().on(t.organizationId), index().on(t.runId)],
 );
 
 export const gateException = pgTable(
@@ -552,24 +609,69 @@ export const approval = pgTable(
   (t) => [index().on(t.organizationId), index().on(t.pageId, t.scope)],
 );
 
+/**
+ * A change asked for after the plan was agreed. Logged → estimated → authorized/rejected by the
+ * PM → done. Authorizing creates a task on each affected page (`work_item.changeRequestId`), so
+ * real tracked time accrues against the request for estimate-vs-actual and billing.
+ */
 export const changeRequest = pgTable(
   "change_request",
   {
     id: id(),
     organizationId: organizationId(),
+    projectId: text()
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    key: text().notNull(),
+    type: changeRequestTypeEnum().notNull(),
+    source: changeRequestSourceEnum().notNull().default("client"),
+    title: text().notNull(),
+    description: text(),
+    /** Who asked and how, e.g. "Priya (client) on the 12 Dec call". */
+    requestedByName: text(),
+    requestedById: userRef(),
+    /** Impact estimate, required before authorizing. */
+    estimateMinutes: integer(),
+    scheduleImpactDays: integer(),
+    billable: boolean().notNull().default(true),
+    impact: text(),
+    estimatedById: userRef(),
+    estimatedAt: timestamp({ withTimezone: true }),
+    status: changeRequestStatusEnum().notNull().default("open"),
+    decidedById: userRef(),
+    decidedAt: timestamp({ withTimezone: true }),
+    decisionReason: text(),
+    completedAt: timestamp({ withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index().on(t.organizationId),
+    uniqueIndex().on(t.projectId, t.key),
+    check(
+      "change_request_estimate_non_negative",
+      sql`${t.estimateMinutes} IS NULL OR ${t.estimateMinutes} >= 0`,
+    ),
+  ],
+);
+
+/** Pages a change request affects. */
+export const changeRequestPage = pgTable(
+  "change_request_page",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    changeRequestId: text()
+      .notNull()
+      .references(() => changeRequest.id, { onDelete: "cascade" }),
     pageId: text()
       .notNull()
       .references(() => page.id, { onDelete: "cascade" }),
-    type: changeRequestTypeEnum().notNull(),
-    title: text().notNull(),
-    description: text(),
-    impact: text(),
-    status: changeRequestStatusEnum().notNull().default("open"),
-    requestedById: userRef(),
-    authorizedById: userRef(),
-    ...timestamps,
   },
-  (t) => [index().on(t.organizationId), index().on(t.pageId)],
+  (t) => [
+    index().on(t.organizationId),
+    index().on(t.pageId),
+    uniqueIndex().on(t.changeRequestId, t.pageId),
+  ],
 );
 
 export const comment = pgTable(

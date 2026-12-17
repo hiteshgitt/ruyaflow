@@ -4,6 +4,7 @@ import { registerEmailWorker } from "./email";
 import { registerEstimateWarningWorker } from "./estimate-warning";
 import { registerIdleStopWorker } from "./idle-stop";
 import { registerPushWorker } from "./push";
+import { registerCheckRunWorker } from "./site-checks";
 
 /** Boot pg-boss and register workers. Safe to call once per process. */
 export async function startJobs() {
@@ -14,4 +15,5 @@ export async function startJobs() {
   await registerIdleStopWorker();
   await registerPushWorker();
   await registerEmailWorker();
+  await registerCheckRunWorker();
 }

@@ -28,6 +28,12 @@ import {
   updateProjectDocument,
 } from "@/server/services/documents";
 import {
+  createChangeRequest,
+  decideChangeRequest,
+  listChangeRequests,
+} from "@/server/services/change-requests";
+import { executeCheckRun, listCheckRuns, requestCheckRun } from "@/server/services/site-checks";
+import {
   addDefectAttachments,
   assignDefect,
   getBugReportData,
@@ -38,7 +44,7 @@ import {
   updateDefectStatus,
 } from "@/server/services/defects";
 import { setProjectSeoOwner, updateChecklistItem } from "@/server/services/checklists";
-import { NotFoundError } from "@/server/services/errors";
+import { NotFoundError, ValidationError } from "@/server/services/errors";
 import { decideException, requestException } from "@/server/services/exceptions";
 import { transitionPage } from "@/server/services/gates";
 import { setPageLink } from "@/server/services/links";
@@ -383,5 +389,38 @@ describe("tenant isolation: work timers and desktop push", () => {
     expect(await hasPushSubscription(a)).toBe(false);
     await removePushSubscription(a, endpoint);
     expect(await hasPushSubscription(b)).toBe(true);
+  });
+
+  it("can't run, read or execute automated checks for another org's page", async () => {
+    await setPageLink(b, bPageId, "build", "https://staging.example.com/");
+    await expect(requestCheckRun(a, bPageId)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(listCheckRuns(a, bPageId)).rejects.toBeInstanceOf(NotFoundError);
+    const run = await db.query.checkRun.findFirst({
+      where: (t, { eq }) => eq(t.pageId, bPageId),
+    });
+    if (!run) throw new Error("no run queued");
+    // A job carrying the wrong org never claims the run.
+    expect(await executeCheckRun(a.organizationId, run.id)).toBe(false);
+    const after = await db.query.checkRun.findFirst({ where: (t, { eq }) => eq(t.id, run.id) });
+    expect(after?.status).toBe("queued");
+  });
+
+  it("can't log, read or decide change requests in another org's project", async () => {
+    const input = {
+      title: "Extra section",
+      type: "development" as const,
+      source: "client" as const,
+      pageIds: [bPageId],
+    };
+    await expect(createChangeRequest(a, bProjectId, input)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(listChangeRequests(a, bProjectId)).rejects.toBeInstanceOf(NotFoundError);
+    const cr = await createChangeRequest(b, bProjectId, input, {
+      estimateMinutes: 60,
+      billable: true,
+    });
+    await expect(decideChangeRequest(a, cr.id, "authorized")).rejects.toBeInstanceOf(NotFoundError);
+    // Pages from another org can't be attached to your own request either.
+    const own = await makeProject(a.organizationId);
+    await expect(createChangeRequest(a, own.id, input)).rejects.toBeInstanceOf(ValidationError);
   });
 });

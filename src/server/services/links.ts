@@ -7,6 +7,7 @@ import { projectCtx } from "./access";
 import { invalidateForNewVersion } from "./approvals";
 import { recordAudit } from "./audit";
 import { NotFoundError, ValidationError } from "./errors";
+import { queueRunForNewBuild } from "./site-checks";
 
 export type LinkKind = "design" | "build";
 
@@ -101,6 +102,14 @@ export async function setPageLink(ctx: Ctx, pageId: string, kind: LinkKind, rawU
       { artifactId: a.id, pageId, projectId: p.projectId, kind },
       v.id,
     );
+    // A new staging build gets automated checks; results are evidence for QA, not a sign-off.
+    if (kind === "build")
+      await queueRunForNewBuild(tx, ctx, {
+        pageId,
+        projectId: p.projectId,
+        artifactVersionId: v.id,
+        url,
+      });
     return { changed: true, invalidatedApprovals };
   });
 }

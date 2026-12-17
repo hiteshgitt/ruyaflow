@@ -13,6 +13,8 @@ export const PUSH_QUEUE = "notification.push";
 export const EMAIL_QUEUE = "notification.email";
 /** Every minute: stop task sessions with no activity for IDLE_STOP_MS. */
 export const IDLE_STOP_QUEUE = "work_item.idle_stop";
+/** Automated checks of a page's staging build. */
+export const CHECK_RUN_QUEUE = "page.check_run";
 
 type BossHandle = PgBoss;
 
@@ -50,6 +52,7 @@ export async function getBoss(): Promise<BossHandle | null> {
     await boss.createQueue(IDLE_STOP_QUEUE);
     await boss.createQueue(PUSH_QUEUE);
     await boss.createQueue(EMAIL_QUEUE);
+    await boss.createQueue(CHECK_RUN_QUEUE);
     globalForBoss.pgBoss = boss;
     return boss;
   })();
@@ -129,5 +132,27 @@ export async function queueEmail(notificationIds: string[]): Promise<void> {
     });
   } catch {
     // The in-app notice is already stored; email is an extra channel.
+  }
+}
+
+export type CheckRunPayload = { organizationId: string; runId: string };
+
+/**
+ * Queue an automated check run. Often called inside the transaction that created the run, so
+ * it starts a few seconds later and retries while the row isn't committed yet.
+ */
+export async function queueCheckRun(payload: CheckRunPayload): Promise<void> {
+  const boss = await getBoss();
+  if (!boss) return;
+  try {
+    await boss.send(CHECK_RUN_QUEUE, payload, {
+      startAfter: 3,
+      retryLimit: 5,
+      retryDelay: 5,
+      // One page fetch + up to 25 link probes, each with its own deadline.
+      expireInSeconds: 5 * 60,
+    });
+  } catch {
+    // The run stays "queued" and shows as interrupted after a while; "Run checks" retries it.
   }
 }

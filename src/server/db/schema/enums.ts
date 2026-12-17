@@ -95,7 +95,13 @@ export const CHANGE_REQUEST_TYPES = [
   "defect",
   "scope",
 ] as const;
+export type ChangeRequestType = (typeof CHANGE_REQUEST_TYPES)[number];
+/** open → authorized | rejected; authorized → done. Authorizing needs an impact estimate. */
 export const CHANGE_REQUEST_STATUSES = ["open", "authorized", "rejected", "done"] as const;
+export type ChangeRequestStatus = (typeof CHANGE_REQUEST_STATUSES)[number];
+/** Who asked: the client (usually billable) or our own team. */
+export const CHANGE_REQUEST_SOURCES = ["client", "internal"] as const;
+export type ChangeRequestSource = (typeof CHANGE_REQUEST_SOURCES)[number];
 /** What a project document is. Meeting minutes (`mom`) always carry the meeting date. */
 export const DOCUMENT_CATEGORIES = [
   "prd",
@@ -108,6 +114,12 @@ export const DOCUMENT_CATEGORIES = [
   "other",
 ] as const;
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
+/** Lifecycle of one automated check run against a staging build. */
+export const CHECK_RUN_STATUSES = ["queued", "running", "completed", "error"] as const;
+export type CheckRunStatus = (typeof CHECK_RUN_STATUSES)[number];
+/** Why a run started: a new staging link, or someone pressed "Run checks". */
+export const CHECK_RUN_TRIGGERS = ["new_build", "manual"] as const;
+export type CheckRunTrigger = (typeof CHECK_RUN_TRIGGERS)[number];
 export const VISIBILITIES = ["internal", "client"] as const;
 export const ACTOR_TYPES = ["user", "automation", "ai"] as const;
 export type ActorType = (typeof ACTOR_TYPES)[number];
@@ -151,8 +163,11 @@ export const approvalDecisionEnum = pgEnum("approval_decision", APPROVAL_DECISIO
 export const approvalScopeEnum = pgEnum("approval_scope", APPROVAL_SCOPES);
 export const seoOwnerEnum = pgEnum("seo_owner", SEO_OWNERS);
 export const changeRequestTypeEnum = pgEnum("change_request_type", CHANGE_REQUEST_TYPES);
+export const changeRequestSourceEnum = pgEnum("change_request_source", CHANGE_REQUEST_SOURCES);
 export const changeRequestStatusEnum = pgEnum("change_request_status", CHANGE_REQUEST_STATUSES);
 export const documentCategoryEnum = pgEnum("document_category", DOCUMENT_CATEGORIES);
+export const checkRunStatusEnum = pgEnum("check_run_status", CHECK_RUN_STATUSES);
+export const checkRunTriggerEnum = pgEnum("check_run_trigger", CHECK_RUN_TRIGGERS);
 export const visibilityEnum = pgEnum("visibility", VISIBILITIES);
 export const actorTypeEnum = pgEnum("actor_type", ACTOR_TYPES);
 export const aiDispositionEnum = pgEnum("ai_disposition", AI_DISPOSITIONS);

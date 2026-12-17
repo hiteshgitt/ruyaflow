@@ -19,6 +19,11 @@ import { requestException as requestExceptionSvc } from "@/server/services/excep
 import { transitionPage, type TransitionResult } from "@/server/services/gates";
 import { setPageLink as setPageLinkSvc } from "@/server/services/links";
 import { getPageDetail, type PageDetail } from "@/server/services/pages";
+import {
+  type PageChecks,
+  listCheckRuns,
+  requestCheckRun as requestCheckRunSvc,
+} from "@/server/services/site-checks";
 import { assignPageOwner } from "@/server/services/projects";
 import { getPageTime } from "@/server/services/time";
 import { ValidationError } from "@/server/services/errors";
@@ -43,6 +48,22 @@ export async function loadPageDetail(pageId: string): Promise<ActionResult<PageD
   return run(async () => {
     const { ctx } = await getCtx();
     return getPageDetail(ctx, parse(id, pageId));
+  });
+}
+
+/** Automated check runs for the QA tab; polled while a run is queued or running. */
+export async function loadPageChecks(pageId: string): Promise<ActionResult<PageChecks>> {
+  return runSafe(async () => {
+    const { ctx } = await getCtx();
+    return listCheckRuns(ctx, parse(id, pageId));
+  });
+}
+
+export async function requestCheckRun(pageId: string): Promise<ActionResult<null>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    await requestCheckRunSvc(ctx, parse(id, pageId));
+    return null;
   });
 }
 
