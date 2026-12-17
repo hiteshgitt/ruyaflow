@@ -8,7 +8,7 @@ import { DocumentsView } from "@/features/documents/documents-view";
 import { can, isInternal } from "@/server/auth/permissions";
 import { getCtx } from "@/server/auth/session";
 import { projectCtx } from "@/server/services/access";
-import { listProjectDocuments } from "@/server/services/documents";
+import { listDocumentLinks, listProjectDocuments } from "@/server/services/documents";
 import { getProject } from "@/server/services/pages";
 
 export const metadata: Metadata = { title: "Documents · RuyaFlow" };
@@ -28,10 +28,11 @@ export default function ProjectDocumentsPage({
 async function Documents({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
   const { ctx } = await getCtx();
-  const [project, scoped, files] = await Promise.all([
+  const [project, scoped, files, links] = await Promise.all([
     getProject(ctx, projectId),
     projectCtx(ctx, projectId),
     listProjectDocuments(ctx, projectId),
+    listDocumentLinks(ctx, projectId),
   ]);
   // Project documents are internal: clients and outside reviewers never get this page.
   if (!isInternal(scoped)) notFound();
@@ -49,7 +50,12 @@ async function Documents({ params }: { params: Promise<{ projectId: string }> })
         PRD, scope of work, minutes of meeting and other project material, by type. Visible to the
         internal team only, never to the client.
       </p>
-      <DocumentsView projectId={projectId} files={files} canEdit={can(scoped, "document:write")} />
+      <DocumentsView
+        projectId={projectId}
+        files={files}
+        links={links}
+        canEdit={can(scoped, "document:write")}
+      />
     </>
   );
 }

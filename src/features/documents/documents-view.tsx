@@ -1,8 +1,8 @@
 "use client";
 
-import { FilePlus2, History, MoreHorizontal, Pencil, Trash2, Upload } from "lucide-react";
+import { FilePlus2, History, Link2, MoreHorizontal, Pencil, Trash2, Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { createContext, useContext, useState, useTransition } from "react";
 import { Field } from "@/components/field";
 import { FormAlert } from "@/components/form-alert";
 import { StatusChip } from "@/components/status-chip";
@@ -42,7 +42,8 @@ import {
 } from "@/lib/documents";
 import { DOCUMENT_ACCEPT, MAX_DOCUMENT_BYTES, formatBytes } from "@/lib/uploads";
 import type { DocumentCategory } from "@/server/db/schema/enums";
-import type { ProjectDocumentRow } from "@/server/services/documents";
+import type { DocumentLinks, ProjectDocumentRow } from "@/server/services/documents";
+import { LinksDialog } from "./links-dialog";
 import {
   deleteProjectDocument,
   updateProjectDocument,
@@ -56,7 +57,10 @@ type Dialogs =
   | { kind: "version"; doc: Row }
   | { kind: "edit"; doc: Row }
   | { kind: "delete"; doc: Row; isOnly: boolean }
+  | { kind: "links"; doc: Row }
   | null;
+
+const LinksContext = createContext<DocumentLinks["bySeries"]>({});
 
 const textareaClass =
   "rounded-lg border border-border bg-surface px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none";
@@ -83,10 +87,12 @@ function formatUploaded(d: Date) {
 export function DocumentsView({
   projectId,
   files,
+  links,
   canEdit,
 }: {
   projectId: string;
   files: Row[];
+  links: DocumentLinks;
   canEdit: boolean;
 }) {
   const [dialog, setDialog] = useState<Dialogs>(null);
@@ -95,64 +101,75 @@ export function DocumentsView({
   const visible = groups.filter((g) => g.series.length > 0 || EXPECTED_CATEGORIES.has(g.category));
 
   return (
-    <div className="mt-6 flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav aria-label="Document types">
-          <ul className="flex flex-wrap gap-2">
-            {visible.map((g) => (
-              <li key={g.category}>
-                <a
-                  href={`#docs-${g.category}`}
-                  className="inline-flex items-center gap-1.5 rounded-full border bg-surface px-3 py-1 text-[13px] font-semibold hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none"
-                >
-                  {DOCUMENT_CATEGORY_LABEL[g.category]}
-                  <span className="text-ink-muted tabular-nums">{g.series.length}</span>
-                  {g.series.length === 0 && <span className="sr-only">(none yet)</span>}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        {canEdit && (
-          <Button onClick={() => setDialog({ kind: "upload", category: null })}>
-            <Upload aria-hidden />
-            Upload documents
-          </Button>
+    <LinksContext.Provider value={links.bySeries}>
+      <div className="mt-6 flex flex-col gap-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <nav aria-label="Document types">
+            <ul className="flex flex-wrap gap-2">
+              {visible.map((g) => (
+                <li key={g.category}>
+                  <a
+                    href={`#docs-${g.category}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border bg-surface px-3 py-1 text-[13px] font-semibold hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none"
+                  >
+                    {DOCUMENT_CATEGORY_LABEL[g.category]}
+                    <span className="text-ink-muted tabular-nums">{g.series.length}</span>
+                    {g.series.length === 0 && <span className="sr-only">(none yet)</span>}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          {canEdit && (
+            <Button onClick={() => setDialog({ kind: "upload", category: null })}>
+              <Upload aria-hidden />
+              Upload documents
+            </Button>
+          )}
+        </div>
+
+        {total === 0 && (
+          <p className="text-sm text-ink-muted">
+            No documents yet.
+            {canEdit ? " Start with the PRD, scope of work and sitemap." : ""}
+          </p>
+        )}
+
+        {visible.map((g) => (
+          <CategorySection
+            key={g.category}
+            group={g}
+            canEdit={canEdit}
+            onAdd={() => setDialog({ kind: "upload", category: g.category })}
+            onAction={setDialog}
+          />
+        ))}
+
+        {dialog?.kind === "upload" && (
+          <UploadDialog
+            projectId={projectId}
+            initialCategory={dialog.category}
+            onClose={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === "version" && (
+          <VersionDialog doc={dialog.doc} onClose={() => setDialog(null)} />
+        )}
+        {dialog?.kind === "edit" && <EditDialog doc={dialog.doc} onClose={() => setDialog(null)} />}
+        {dialog?.kind === "delete" && (
+          <DeleteDialog doc={dialog.doc} isOnly={dialog.isOnly} onClose={() => setDialog(null)} />
+        )}
+        {dialog?.kind === "links" && (
+          <LinksDialog
+            documentId={dialog.doc.id}
+            fileName={dialog.doc.fileName}
+            current={links.bySeries[dialog.doc.seriesId]}
+            options={links}
+            onClose={() => setDialog(null)}
+          />
         )}
       </div>
-
-      {total === 0 && (
-        <p className="text-sm text-ink-muted">
-          No documents yet.
-          {canEdit ? " Start with the PRD, scope of work and sitemap." : ""}
-        </p>
-      )}
-
-      {visible.map((g) => (
-        <CategorySection
-          key={g.category}
-          group={g}
-          canEdit={canEdit}
-          onAdd={() => setDialog({ kind: "upload", category: g.category })}
-          onAction={setDialog}
-        />
-      ))}
-
-      {dialog?.kind === "upload" && (
-        <UploadDialog
-          projectId={projectId}
-          initialCategory={dialog.category}
-          onClose={() => setDialog(null)}
-        />
-      )}
-      {dialog?.kind === "version" && (
-        <VersionDialog doc={dialog.doc} onClose={() => setDialog(null)} />
-      )}
-      {dialog?.kind === "edit" && <EditDialog doc={dialog.doc} onClose={() => setDialog(null)} />}
-      {dialog?.kind === "delete" && (
-        <DeleteDialog doc={dialog.doc} isOnly={dialog.isOnly} onClose={() => setDialog(null)} />
-      )}
-    </div>
+    </LinksContext.Provider>
   );
 }
 
@@ -251,6 +268,7 @@ function SeriesList({
             onAction={onAction}
             isOnly={s.earlier.length === 0}
           />
+          <AppliesTo seriesId={s.seriesId} />
           {s.earlier.length > 0 && (
             <details className="mt-1.5">
               <summary className="inline-flex cursor-pointer items-center gap-1 rounded-full text-xs font-semibold text-ink-muted hover:text-ink focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none">
@@ -338,6 +356,12 @@ function FileLine({
               <DropdownMenuItem onSelect={() => onAction({ kind: "version", doc })}>
                 <Upload aria-hidden />
                 Upload new version
+              </DropdownMenuItem>
+            )}
+            {current && (
+              <DropdownMenuItem onSelect={() => onAction({ kind: "links", doc })}>
+                <Link2 aria-hidden />
+                Link to pages or change requests
               </DropdownMenuItem>
             )}
             {current && (
@@ -682,5 +706,40 @@ function DeleteDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Pages and change requests this document applies to, under its current version. */
+function AppliesTo({ seriesId }: { seriesId: string }) {
+  const l = useContext(LinksContext)[seriesId];
+  if (!l || (l.pages.length === 0 && l.changes.length === 0)) return null;
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-ink-muted">Applies to</span>
+      {l.pages.map((p) => (
+        <span
+          key={p.id}
+          title={p.note ? `${p.name} — ${p.note}` : p.name}
+          className="rounded-full border px-2 py-0.5 font-semibold tabular-nums"
+        >
+          {p.key}
+          <span className="sr-only">
+            {" "}
+            {p.name}
+            {p.note ? `, ${p.note}` : ""}
+          </span>
+        </span>
+      ))}
+      {l.changes.map((c) => (
+        <span
+          key={c.id}
+          title={c.title}
+          className="rounded-full border border-dashed px-2 py-0.5 font-semibold tabular-nums"
+        >
+          {c.key}
+          <span className="sr-only"> {c.title}</span>
+        </span>
+      ))}
+    </p>
   );
 }

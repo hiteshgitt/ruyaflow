@@ -22,9 +22,13 @@ import {
 import {
   addDocumentVersion,
   addProjectDocuments,
+  changeRequestDocuments,
   deleteProjectDocument,
+  listDocumentLinks,
+  listPageDocuments,
   listProjectDocuments,
   readProjectDocument,
+  setDocumentLinks,
   updateProjectDocument,
 } from "@/server/services/documents";
 import {
@@ -422,5 +426,27 @@ describe("tenant isolation: work timers and desktop push", () => {
     // Pages from another org can't be attached to your own request either.
     const own = await makeProject(a.organizationId);
     await expect(createChangeRequest(a, own.id, input)).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("can't link, list or read document links in another org", async () => {
+    const pdf = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31])], "brief.pdf", {
+      type: "application/pdf",
+    });
+    const [doc] = await addProjectDocuments(b, bProjectId, [pdf], { category: "content" });
+    if (!doc) throw new Error("upload failed");
+    await setDocumentLinks(b, doc.id, { pages: [{ pageId: bPageId }], changeRequestIds: [] });
+    await expect(
+      setDocumentLinks(a, doc.id, { pages: [], changeRequestIds: [] }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(listPageDocuments(a, bPageId)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(listDocumentLinks(a, bProjectId)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(changeRequestDocuments(a, bProjectId)).rejects.toBeInstanceOf(NotFoundError);
+    // Your own document can't be linked to another org's page.
+    const own = await makeProject(a.organizationId);
+    const [mine] = await addProjectDocuments(a, own.id, [pdf], { category: "content" });
+    if (!mine) throw new Error("upload failed");
+    await expect(
+      setDocumentLinks(a, mine.id, { pages: [{ pageId: bPageId }], changeRequestIds: [] }),
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 });

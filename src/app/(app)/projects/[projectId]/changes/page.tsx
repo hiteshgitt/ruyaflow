@@ -9,6 +9,7 @@ import { isInternal } from "@/server/auth/permissions";
 import { getCtx } from "@/server/auth/session";
 import { projectCtx } from "@/server/services/access";
 import { listChangeRequests } from "@/server/services/change-requests";
+import { changeRequestDocuments } from "@/server/services/documents";
 import { getProject } from "@/server/services/pages";
 
 export const metadata: Metadata = { title: "Change requests · RuyaFlow" };
@@ -29,9 +30,10 @@ async function Changes({ params }: { params: Promise<{ projectId: string }> }) {
   const scoped = await projectCtx(ctx, projectId);
   // Change requests carry internal estimates and decisions: internal team only.
   if (!isInternal(scoped)) notFound();
-  const [project, data] = await Promise.all([
+  const [project, data, documents] = await Promise.all([
     getProject(ctx, projectId),
     listChangeRequests(ctx, projectId),
+    changeRequestDocuments(ctx, projectId),
   ]);
   return (
     <>
@@ -47,7 +49,7 @@ async function Changes({ params }: { params: Promise<{ projectId: string }> }) {
         Changes asked for after the plan was agreed. Estimate the impact, let the PM authorize or
         reject it, and compare estimated with tracked hours for billing.
       </p>
-      <ChangesView projectId={projectId} data={data} />
+      <ChangesView projectId={projectId} data={data} documents={documents} />
     </>
   );
 }

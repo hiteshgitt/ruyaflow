@@ -675,6 +675,37 @@ export const changeRequestPage = pgTable(
   ],
 );
 
+/**
+ * Which pages and change requests a document applies to. Linked by series, so a new version of
+ * the document keeps its links. Exactly one target per row.
+ */
+export const documentLink = pgTable(
+  "document_link",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    projectId: text()
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    seriesId: text().notNull(),
+    pageId: text().references(() => page.id, { onDelete: "cascade" }),
+    changeRequestId: text().references(() => changeRequest.id, { onDelete: "cascade" }),
+    /** Where in the document, e.g. "§3.2 pricing table". */
+    note: text(),
+    createdById: userRef(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index().on(t.organizationId),
+    index().on(t.seriesId),
+    index().on(t.pageId),
+    index().on(t.changeRequestId),
+    uniqueIndex().on(t.seriesId, t.pageId),
+    uniqueIndex().on(t.seriesId, t.changeRequestId),
+    check("document_link_one_target", sql`(${t.pageId} IS NULL) <> (${t.changeRequestId} IS NULL)`),
+  ],
+);
+
 export const comment = pgTable(
   "comment",
   {

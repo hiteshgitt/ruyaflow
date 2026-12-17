@@ -1,5 +1,9 @@
 "use client";
 
+import Link from "next/link";
+import { DOCUMENT_CATEGORY_LABEL } from "@/lib/documents";
+import type { changeRequestDocuments } from "@/server/services/documents";
+
 import { CircleAlert, Download, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
@@ -80,7 +84,17 @@ const SCOPE_LABEL: Record<string, string> = {
   seo: "SEO sign-off",
 };
 
-export function ChangesView({ projectId, data }: { projectId: string; data: ChangeRequestList }) {
+type CrDocuments = Awaited<ReturnType<typeof changeRequestDocuments>>;
+
+export function ChangesView({
+  projectId,
+  data,
+  documents,
+}: {
+  projectId: string;
+  data: ChangeRequestList;
+  documents: CrDocuments;
+}) {
   const [filter, setFilter] = useState<Filter>("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ edit: ChangeRequestRow | null } | null>(null);
@@ -247,6 +261,8 @@ export function ChangesView({ projectId, data }: { projectId: string; data: Chan
               key={selected.id}
               r={selected}
               can={can}
+              projectId={projectId}
+              documents={documents[selected.id] ?? []}
               onEdit={() => {
                 setOpenId(null);
                 setDialog({ edit: selected });
@@ -313,10 +329,14 @@ function useAct() {
 function Detail({
   r,
   can,
+  projectId,
+  documents,
   onEdit,
 }: {
   r: ChangeRequestRow;
   can: ChangeRequestList["can"];
+  projectId: string;
+  documents: CrDocuments[string];
   onEdit: () => void;
 }) {
   const { error, setError, pending, act } = useAct();
@@ -344,6 +364,42 @@ function Detail({
 
       <div className="flex flex-col gap-6 p-6 text-sm">
         {r.description && <p className="whitespace-pre-wrap">{r.description}</p>}
+
+        <section>
+          <h3 className="mb-2 text-xs font-bold tracking-wide text-ink-muted uppercase">
+            Source documents
+          </h3>
+          {documents.length === 0 ? (
+            <p className="text-ink-muted">
+              None linked.{" "}
+              <Link
+                href={`/projects/${projectId}/documents`}
+                className="font-semibold text-ink underline underline-offset-4"
+              >
+                Link minutes or briefs from Documents
+              </Link>
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {documents.map((d) => (
+                <li key={d.id} className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={`/api/documents/${d.id}`}
+                    target="_blank"
+                    rel="noopener"
+                    className="font-semibold underline underline-offset-4"
+                  >
+                    {d.fileName}
+                  </a>
+                  <span className="text-xs text-ink-muted">
+                    {DOCUMENT_CATEGORY_LABEL[d.category]}
+                    {d.version > 1 ? ` · v${d.version}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
         <section>
           <h3 className="mb-2 text-xs font-bold tracking-wide text-ink-muted uppercase">

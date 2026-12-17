@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { needsDocumentDate } from "@/lib/documents";
 import {
   MAX_ATTACHMENTS_PER_UPLOAD,
@@ -10,7 +10,7 @@ import {
 } from "@/lib/uploads";
 import { type Ctx, ForbiddenError, assertCan, isInternal } from "@/server/auth/permissions";
 import { type Tx, db } from "@/server/db";
-import { projectDocument, user } from "@/server/db/schema";
+import { changeRequest, documentLink, page, projectDocument, user } from "@/server/db/schema";
 import type { DocumentCategory } from "@/server/db/schema/enums";
 import { readStoredFile, saveFile } from "@/server/storage";
 import { projectCtx } from "./access";
@@ -311,4 +311,243 @@ export async function readProjectDocument(ctx: Ctx, documentId: string) {
     contentType: d.contentType,
     bytes: await readStoredFile(d.storagePath),
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Links: which pages and change requests a document applies to.
+
+/** Project-wide documents shown on every page even when not linked to it. */
+export const PROJECT_WIDE_CATEGORIES = ["prd", "scope_of_work", "design_brief"] as const;
+
+export type DocumentLinkInput = {
+  pages: { pageId: string; note?: string | null }[];
+  changeRequestIds: string[];
+};
+
+/**
+ * Replace the pages and change requests a document series applies to. Targets must be in the
+ * document's own project. Audited with the before/after sets.
+ */
+export async function setDocumentLinks(ctx: Ctx, documentId: string, input: DocumentLinkInput) {
+  const { d, scoped } = await liveDocument(ctx, documentId);
+  assertCan(scoped, "document:write");
+  const org = ctx.organizationId;
+  const pageNotes = new Map<string, string | null>();
+  for (const p of input.pages) {
+    const note = p.note?.trim() || null;
+    if (note && note.length > MAX_NOTE)
+      throw new ValidationError(`Keep the note under ${MAX_NOTE} characters`);
+    pageNotes.set(p.pageId, note);
+  }
+  const crIds = [...new Set(input.changeRequestIds)];
+  const pageIds = [...pageNotes.keys()];
+
+  if (pageIds.length > 0) {
+    const found = await db
+      .select({ id: page.id })
+      .from(page)
+      .where(
+        and(
+          eq(page.organizationId, org),
+          eq(page.projectId, d.projectId),
+          inArray(page.id, pageIds),
+        ),
+      );
+    if (found.length !== pageIds.length) throw new NotFoundError("Page");
+  }
+  if (crIds.length > 0) {
+    const found = await db
+      .select({ id: changeRequest.id })
+      .from(changeRequest)
+      .where(
+        and(
+          eq(changeRequest.organizationId, org),
+          eq(changeRequest.projectId, d.projectId),
+          inArray(changeRequest.id, crIds),
+        ),
+      );
+    if (found.length !== crIds.length) throw new NotFoundError("Change request");
+  }
+
+  await db.transaction(async (tx) => {
+    const before = await tx
+      .select({
+        pageId: documentLink.pageId,
+        changeRequestId: documentLink.changeRequestId,
+        note: documentLink.note,
+      })
+      .from(documentLink)
+      .where(and(eq(documentLink.organizationId, org), eq(documentLink.seriesId, d.seriesId)));
+    await tx
+      .delete(documentLink)
+      .where(and(eq(documentLink.organizationId, org), eq(documentLink.seriesId, d.seriesId)));
+    const rows = [
+      ...pageIds.map((pageId) => ({
+        pageId,
+        changeRequestId: null,
+        note: pageNotes.get(pageId) ?? null,
+      })),
+      ...crIds.map((changeRequestId) => ({ pageId: null, changeRequestId, note: null })),
+    ];
+    if (rows.length > 0)
+      await tx.insert(documentLink).values(
+        rows.map((r) => ({
+          ...r,
+          organizationId: org,
+          projectId: d.projectId,
+          seriesId: d.seriesId,
+          createdById: ctx.userId,
+        })),
+      );
+    await recordAudit(tx, scoped, {
+      entity: "project_document",
+      entityId: d.id,
+      action: "project.document.links",
+      projectId: d.projectId,
+      before: {
+        pages: before.filter((b) => b.pageId).map((b) => ({ pageId: b.pageId, note: b.note })),
+        changeRequestIds: before.flatMap((b) => (b.changeRequestId ? [b.changeRequestId] : [])),
+      },
+      after: {
+        pages: rows.filter((r) => r.pageId).map((r) => ({ pageId: r.pageId, note: r.note })),
+        changeRequestIds: crIds,
+      },
+    });
+  });
+}
+
+export type SeriesLinks = {
+  pages: { id: string; key: string; name: string; note: string | null }[];
+  changes: { id: string; key: string; title: string }[];
+};
+
+/** Links of every document series in a project, plus what can be linked. Internal only. */
+export async function listDocumentLinks(ctx: Ctx, projectId: string) {
+  const scoped = await projectCtx(ctx, projectId);
+  if (!isInternal(scoped)) return { bySeries: {}, pages: [], changes: [] };
+  const org = ctx.organizationId;
+  const [links, pages, changes] = await Promise.all([
+    db
+      .select({
+        seriesId: documentLink.seriesId,
+        pageId: documentLink.pageId,
+        changeRequestId: documentLink.changeRequestId,
+        note: documentLink.note,
+      })
+      .from(documentLink)
+      .where(and(eq(documentLink.organizationId, org), eq(documentLink.projectId, projectId))),
+    db
+      .select({ id: page.id, key: page.key, name: page.name })
+      .from(page)
+      .where(and(eq(page.organizationId, org), eq(page.projectId, projectId)))
+      .orderBy(asc(page.key)),
+    db
+      .select({ id: changeRequest.id, key: changeRequest.key, title: changeRequest.title })
+      .from(changeRequest)
+      .where(and(eq(changeRequest.organizationId, org), eq(changeRequest.projectId, projectId)))
+      .orderBy(asc(changeRequest.key)),
+  ]);
+  const pageById = new Map(pages.map((p) => [p.id, p]));
+  const crById = new Map(changes.map((c) => [c.id, c]));
+  const bySeries: Record<string, SeriesLinks> = {};
+  for (const l of links) {
+    const entry = (bySeries[l.seriesId] ??= { pages: [], changes: [] });
+    const p = l.pageId ? pageById.get(l.pageId) : undefined;
+    if (p) entry.pages.push({ ...p, note: l.note });
+    const c = l.changeRequestId ? crById.get(l.changeRequestId) : undefined;
+    if (c) entry.changes.push(c);
+  }
+  for (const e of Object.values(bySeries)) {
+    e.pages.sort((a, b) => a.key.localeCompare(b.key));
+    e.changes.sort((a, b) => a.key.localeCompare(b.key));
+  }
+  return { bySeries, pages, changes };
+}
+export type DocumentLinks = Awaited<ReturnType<typeof listDocumentLinks>>;
+
+const currentDocColumns = {
+  id: projectDocument.id,
+  seriesId: projectDocument.seriesId,
+  version: projectDocument.version,
+  category: projectDocument.category,
+  documentDate: projectDocument.documentDate,
+  fileName: projectDocument.fileName,
+  createdAt: projectDocument.createdAt,
+};
+const isCurrent = (org: string) =>
+  and(
+    eq(projectDocument.organizationId, org),
+    isNull(projectDocument.deletedAt),
+    isNull(projectDocument.supersededAt),
+  );
+
+/**
+ * Documents that apply to one page: those linked to it (current version, with the note on where
+ * to look) and the project-wide PRD, scope and design brief. Internal team only.
+ */
+export async function listPageDocuments(ctx: Ctx, pageId: string) {
+  const pg = await db.query.page.findFirst({
+    columns: { id: true, projectId: true },
+    where: and(eq(page.id, pageId), eq(page.organizationId, ctx.organizationId)),
+  });
+  if (!pg) throw new NotFoundError("Page");
+  const scoped = await projectCtx(ctx, pg.projectId);
+  if (!isInternal(scoped)) return { linked: [], projectWide: [] };
+  const org = ctx.organizationId;
+  const [linked, wide] = await Promise.all([
+    db
+      .select({ ...currentDocColumns, note: documentLink.note })
+      .from(documentLink)
+      .innerJoin(projectDocument, eq(projectDocument.seriesId, documentLink.seriesId))
+      .where(
+        and(eq(documentLink.organizationId, org), eq(documentLink.pageId, pageId), isCurrent(org)),
+      )
+      .orderBy(asc(projectDocument.category), desc(projectDocument.createdAt)),
+    db
+      .select(currentDocColumns)
+      .from(projectDocument)
+      .where(
+        and(
+          isCurrent(org),
+          eq(projectDocument.projectId, pg.projectId),
+          inArray(projectDocument.category, [...PROJECT_WIDE_CATEGORIES]),
+        ),
+      )
+      .orderBy(asc(projectDocument.category), desc(projectDocument.createdAt)),
+  ]);
+  const linkedSeries = new Set(linked.map((l) => l.seriesId));
+  return { linked, projectWide: wide.filter((w) => !linkedSeries.has(w.seriesId)) };
+}
+export type PageDocuments = Awaited<ReturnType<typeof listPageDocuments>>;
+
+/** Current documents linked to each change request of a project, keyed by change request id. */
+export async function changeRequestDocuments(ctx: Ctx, projectId: string) {
+  const scoped = await projectCtx(ctx, projectId);
+  if (!isInternal(scoped)) return {};
+  const org = ctx.organizationId;
+  const rows = await db
+    .select({ ...currentDocColumns, changeRequestId: documentLink.changeRequestId })
+    .from(documentLink)
+    .innerJoin(projectDocument, eq(projectDocument.seriesId, documentLink.seriesId))
+    .where(
+      and(
+        eq(documentLink.organizationId, org),
+        eq(documentLink.projectId, projectId),
+        isCurrent(org),
+      ),
+    );
+  const out: Record<
+    string,
+    { id: string; fileName: string; category: DocumentCategory; version: number }[]
+  > = {};
+  for (const r of rows) {
+    if (!r.changeRequestId) continue;
+    (out[r.changeRequestId] ??= []).push({
+      id: r.id,
+      fileName: r.fileName,
+      category: r.category,
+      version: r.version,
+    });
+  }
+  return out;
 }
