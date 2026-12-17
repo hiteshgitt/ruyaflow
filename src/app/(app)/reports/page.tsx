@@ -41,6 +41,22 @@ async function Reports() {
       </div>
 
       {timeProjects.length > 0 && (
+        <Link
+          href="/reports/delivery"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-surface px-5 py-4 hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none"
+        >
+          <span>
+            <span className="block text-base font-bold">Delivery insights</span>
+            <span className="block text-sm text-ink-muted">
+              Cycle time, where pages wait, rework, first-pass QA, client decision time and change
+              requests — across all your projects.
+            </span>
+          </span>
+          <ChevronRight aria-hidden className="size-5 text-ink-muted" />
+        </Link>
+      )}
+
+      {timeProjects.length > 0 && (
         <ExportTimeControls
           baseHref="/reports/time"
           title="Time across projects"
