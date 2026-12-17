@@ -90,6 +90,7 @@ import { TASK_CHANGED_EVENT } from "@/features/shell/running-task-chip";
 import { addMissed, pauseWork, startWork } from "@/features/timer/actions";
 import { addPageAssignee, assignPageRole, removePageAssignee } from "@/features/projects/actions";
 import { LEAD_LABEL, PAGE_ROLE_SLOTS, type PageRoleSlot, SLOT_LABEL, stageSlot } from "@/lib/team";
+import { PageBriefSection } from "@/features/ai/page-brief";
 import { PageDocumentsSection } from "@/features/documents/page-documents";
 import { PageClientReviewSection } from "@/features/client-review/page-client-review";
 import { AutomatedChecks } from "./automated-checks";
@@ -311,6 +312,12 @@ function PanelBody({ detail, onChanged }: { detail: PageDetail; onChanged: () =>
                   </li>
                 ))}
               </ul>
+            </Section>
+          )}
+
+          {detail.evidence && (
+            <Section title="Readiness brief">
+              <PageBriefSection pageId={page.id} />
             </Section>
           )}
 
