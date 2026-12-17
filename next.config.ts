@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // Production builds go to a side folder (NEXT_DIST_DIR=.next-build) and are swapped in before
+  // the reload, so the running server never reads a half-written build. Default: .next.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
