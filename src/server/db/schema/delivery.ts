@@ -28,6 +28,7 @@ import {
   defectStatusEnum,
   dependencyTypeEnum,
   designStatusEnum,
+  documentCategoryEnum,
   exceptionStatusEnum,
   pagePriorityEnum,
   projectCategoryEnum,
@@ -411,7 +412,11 @@ export const defectAttachment = pgTable(
   (t) => [index().on(t.organizationId), index().on(t.defectId)],
 );
 
-/** Kickoff material the BA shares with the team: plans, requirements, sitemaps. Bytes on disk. */
+/**
+ * Project documents the BA/PM share with the internal team: PRD, scope of work, meeting minutes,
+ * sitemaps, briefs. Bytes on disk. Every file belongs to a series (`seriesId` = id of its first
+ * version); uploading a new version supersedes the previous one. Deletes are soft and audited.
+ */
 export const projectDocument = pgTable(
   "project_document",
   {
@@ -420,14 +425,31 @@ export const projectDocument = pgTable(
     projectId: text()
       .notNull()
       .references(() => project.id, { onDelete: "cascade" }),
+    category: documentCategoryEnum().notNull().default("other"),
+    /** Meeting date for minutes (required there); the document's own date otherwise. */
+    documentDate: date(),
+    note: text(),
+    seriesId: text().notNull(),
+    version: integer().notNull().default(1),
+    supersededAt: timestamp({ withTimezone: true }),
     fileName: text().notNull(),
     contentType: text().notNull(),
     size: integer().notNull(),
     storagePath: text().notNull(),
     uploadedById: userRef(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp({ withTimezone: true }),
+    deletedById: userRef(),
   },
-  (t) => [index().on(t.organizationId), index().on(t.projectId)],
+  (t) => [
+    index().on(t.organizationId),
+    index().on(t.projectId),
+    index().on(t.seriesId),
+    check(
+      "project_document_mom_dated",
+      sql`${t.category} <> 'mom' OR ${t.documentDate} IS NOT NULL`,
+    ),
+  ],
 );
 
 /** In-app notifications. Always read/written scoped by organization + recipient. */

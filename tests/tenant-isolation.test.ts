@@ -20,9 +20,12 @@ import {
   setProjectLead,
 } from "@/server/services/assignments";
 import {
+  addDocumentVersion,
   addProjectDocuments,
+  deleteProjectDocument,
   listProjectDocuments,
   readProjectDocument,
+  updateProjectDocument,
 } from "@/server/services/documents";
 import {
   addDefectAttachments,
@@ -259,11 +262,20 @@ describe("tenant isolation", () => {
     const file = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], "plan.pdf", {
       type: "application/pdf",
     });
-    await expect(addProjectDocuments(a, bProjectId, [file])).rejects.toBeInstanceOf(NotFoundError);
+    const meta = { category: "prd" } as const;
+    await expect(addProjectDocuments(a, bProjectId, [file], meta)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
     await expect(listProjectDocuments(a, bProjectId)).rejects.toBeInstanceOf(NotFoundError);
-    const [doc] = await addProjectDocuments(b, bProjectId, [file]);
+    const [doc] = await addProjectDocuments(b, bProjectId, [file], meta);
     if (!doc) throw new Error("document upload failed");
     await expect(readProjectDocument(a, doc.id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(addDocumentVersion(a, doc.id, file)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(updateProjectDocument(a, doc.id, { category: "other" })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(deleteProjectDocument(a, doc.id)).rejects.toBeInstanceOf(NotFoundError);
+    expect(await readProjectDocument(b, doc.id)).toMatchObject({ fileName: "plan.pdf" });
     const after = await db.query.projectMember.findFirst({ where: (t, { eq }) => eq(t.id, pm.id) });
     expect(after?.isLead).toBe(false);
   });

@@ -2,8 +2,15 @@
 
 import { z } from "zod";
 import { type ActionResult, parse, run } from "@/server/action-utils";
+import { ValidationError } from "@/server/services/errors";
 import { getCtx } from "@/server/auth/session";
-import { PAGE_PRIORITIES, PROJECT_CATEGORIES, ROLES, SEO_OWNERS } from "@/server/db/schema/enums";
+import {
+  DOCUMENT_CATEGORIES,
+  PAGE_PRIORITIES,
+  PROJECT_CATEGORIES,
+  ROLES,
+  SEO_OWNERS,
+} from "@/server/db/schema/enums";
 import { setProjectSeoOwner as setProjectSeoOwnerSvc } from "@/server/services/checklists";
 import type { DuplicatePage } from "@/lib/sitemap";
 import { PAGE_ROLE_SLOTS } from "@/lib/team";
@@ -13,7 +20,12 @@ import {
   removePageAssignee as removePageAssigneeSvc,
   setProjectLead as setProjectLeadSvc,
 } from "@/server/services/assignments";
-import { addProjectDocuments } from "@/server/services/documents";
+import {
+  addDocumentVersion as addDocumentVersionSvc,
+  addProjectDocuments,
+  deleteProjectDocument as deleteProjectDocumentSvc,
+  updateProjectDocument as updateProjectDocumentSvc,
+} from "@/server/services/documents";
 import {
   addPages as addPagesSvc,
   findDuplicatePages,
@@ -221,17 +233,78 @@ export async function removePageAssignee(
   });
 }
 
-/** FormData: `projectId` + one or more `files`. File type is checked by content in the service. */
+const documentMeta = z.object({
+  category: z.enum(DOCUMENT_CATEGORIES, "Choose what kind of document this is"),
+  documentDate: z.iso.date("Enter a valid date").or(z.literal("")).nullish(),
+  note: z.string().trim().max(300).nullish(),
+});
+const formText = (fd: FormData, key: string) => {
+  const v = fd.get(key);
+  return typeof v === "string" ? v : null;
+};
+const formFiles = (fd: FormData) =>
+  fd.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
+
+/**
+ * FormData: `projectId`, `category`, optional `documentDate` (required for minutes) and `note`,
+ * plus one or more `files`. File type is checked by content in the service.
+ */
 export async function uploadProjectDocuments(
   formData: FormData,
 ): Promise<ActionResult<{ count: number }>> {
   return run(async () => {
     const { ctx } = await getCtx();
     const projectId = parse(id, formData.get("projectId"));
-    const files = formData
-      .getAll("files")
-      .filter((f): f is File => f instanceof File && f.size > 0);
-    const rows = await addProjectDocuments(ctx, projectId, files);
+    const meta = parse(documentMeta, {
+      category: formText(formData, "category"),
+      documentDate: formText(formData, "documentDate"),
+      note: formText(formData, "note"),
+    });
+    const rows = await addProjectDocuments(ctx, projectId, formFiles(formData), meta);
     return { count: rows.length };
+  });
+}
+
+/** FormData: `documentId`, one file in `files`, optional `note`. */
+export async function uploadDocumentVersion(
+  formData: FormData,
+): Promise<ActionResult<{ version: number }>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    const documentId = parse(id, formData.get("documentId"));
+    const note = parse(z.string().trim().max(300).nullish(), formText(formData, "note"));
+    const [file, ...rest] = formFiles(formData);
+    if (!file || rest.length > 0) throw new ValidationError("Choose one file");
+    const row = await addDocumentVersionSvc(ctx, documentId, file, note);
+    return { version: row.version };
+  });
+}
+
+const updateDocInput = documentMeta.extend({ documentId: id });
+
+export async function updateProjectDocument(
+  input: z.input<typeof updateDocInput>,
+): Promise<ActionResult<null>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    const { documentId, ...meta } = parse(updateDocInput, input);
+    await updateProjectDocumentSvc(ctx, documentId, meta);
+    return null;
+  });
+}
+
+const deleteDocInput = z.object({
+  documentId: id,
+  reason: z.string().trim().max(300).optional(),
+});
+
+export async function deleteProjectDocument(
+  input: z.input<typeof deleteDocInput>,
+): Promise<ActionResult<null>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    const v = parse(deleteDocInput, input);
+    await deleteProjectDocumentSvc(ctx, v.documentId, v.reason);
+    return null;
   });
 }

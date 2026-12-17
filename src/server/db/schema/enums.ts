@@ -96,6 +96,18 @@ export const CHANGE_REQUEST_TYPES = [
   "scope",
 ] as const;
 export const CHANGE_REQUEST_STATUSES = ["open", "authorized", "rejected", "done"] as const;
+/** What a project document is. Meeting minutes (`mom`) always carry the meeting date. */
+export const DOCUMENT_CATEGORIES = [
+  "prd",
+  "scope_of_work",
+  "mom",
+  "sitemap",
+  "design_brief",
+  "content",
+  "contract",
+  "other",
+] as const;
+export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
 export const VISIBILITIES = ["internal", "client"] as const;
 export const ACTOR_TYPES = ["user", "automation", "ai"] as const;
 export type ActorType = (typeof ACTOR_TYPES)[number];
@@ -140,6 +152,7 @@ export const approvalScopeEnum = pgEnum("approval_scope", APPROVAL_SCOPES);
 export const seoOwnerEnum = pgEnum("seo_owner", SEO_OWNERS);
 export const changeRequestTypeEnum = pgEnum("change_request_type", CHANGE_REQUEST_TYPES);
 export const changeRequestStatusEnum = pgEnum("change_request_status", CHANGE_REQUEST_STATUSES);
+export const documentCategoryEnum = pgEnum("document_category", DOCUMENT_CATEGORIES);
 export const visibilityEnum = pgEnum("visibility", VISIBILITIES);
 export const actorTypeEnum = pgEnum("actor_type", ACTOR_TYPES);
 export const aiDispositionEnum = pgEnum("ai_disposition", AI_DISPOSITIONS);

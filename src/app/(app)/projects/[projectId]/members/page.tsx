@@ -41,9 +41,9 @@ async function Members({ params }: { params: Promise<{ projectId: string }> }) {
       </Link>
       <h1 className="mt-2 text-xl font-extrabold tracking-tight">Plan &amp; team</h1>
       <p className="mt-1 text-sm text-ink-muted">
-        Start here: the BA adds the sitemap pages and plan documents and records the client&apos;s
-        approval of the plan, the PM names the team leads, then leads assign the designer and
-        developer page by page from the register.
+        Start here: the BA adds the sitemap pages, uploads the PRD, scope of work and plan under
+        Documents, and records the client&apos;s approval of the plan, the PM names the team leads,
+        then leads assign the designer and developer page by page from the register.
       </p>
       <ProjectMembersView
         projectId={projectId}

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { FormAlert } from "@/components/form-alert";
@@ -18,7 +19,7 @@ import { StatusChip } from "@/components/status-chip";
 import { relativeTime } from "@/lib/display";
 import { ROLE_OPTIONS, roleLabel } from "@/lib/roles";
 import { LEAD_LABEL, type PageRoleSlot, isPageRoleSlot } from "@/lib/team";
-import { DOCUMENT_ACCEPT, MAX_DOCUMENT_BYTES, formatBytes } from "@/lib/uploads";
+import { DOCUMENT_CATEGORY_LABEL, EXPECTED_CATEGORIES, groupDocuments } from "@/lib/documents";
 import type { Role, SeoOwner } from "@/server/db/schema/enums";
 import type { ProjectDocumentRow } from "@/server/services/documents";
 import type { Kickoff, ProjectMembers } from "@/server/services/projects";
@@ -29,7 +30,6 @@ import {
   setProjectLead,
   setProjectSeoOwner,
   updateProjectMember,
-  uploadProjectDocuments,
 } from "./actions";
 
 const PROJECT_ROLES = ROLE_OPTIONS.filter((r) => r.value !== "org_admin");
@@ -589,7 +589,7 @@ function AddMember({
   );
 }
 
-/** Sitemap, scope, plan and brief files the BA shares with the team before design starts. */
+/** Summary of the project's documents by type; the full list lives on the Documents page. */
 function Documents({
   projectId,
   documents,
@@ -599,101 +599,51 @@ function Documents({
   documents: ProjectDocumentRow[];
   canUpload: boolean;
 }) {
-  const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [pending, start] = useTransition();
-
-  function submit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const fd = new FormData(form);
-    const files = fd.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
-    setNotice(null);
-    if (files.length === 0) return setError("Choose at least one file");
-    const big = files.find((f) => f.size > MAX_DOCUMENT_BYTES);
-    if (big) return setError(`${big.name} is over ${formatBytes(MAX_DOCUMENT_BYTES)}`);
-    setError(null);
-    start(async () => {
-      const res = await uploadProjectDocuments(fd);
-      if (!res.ok) return setError(res.error);
-      form.reset();
-      setNotice(`Uploaded ${res.data.count} ${res.data.count === 1 ? "file" : "files"}.`);
-      router.refresh();
-    });
-  }
-
+  const groups = groupDocuments(documents).filter(
+    (g) => g.series.length > 0 || EXPECTED_CATEGORIES.has(g.category),
+  );
+  const total = groups.reduce((n, g) => n + g.series.length, 0);
   return (
     <section aria-labelledby="docs-heading" className="rounded-2xl border bg-surface p-5">
-      <h2 id="docs-heading" className="text-base font-bold">
-        Plan &amp; documents{" "}
-        <span className="font-semibold text-ink-muted tabular-nums">· {documents.length}</span>
-      </h2>
-      <p className="mt-1 text-sm text-ink-muted">
-        Sitemap, scope, project plan and content briefs. Visible to the internal team only, never to
-        the client.
-      </p>
-      {canUpload && (
-        <form onSubmit={submit} className="mt-4 flex flex-wrap items-end gap-3">
-          <input type="hidden" name="projectId" value={projectId} />
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <Label htmlFor="doc-files">Files</Label>
-            <input
-              id="doc-files"
-              name="files"
-              type="file"
-              multiple
-              accept={DOCUMENT_ACCEPT}
-              aria-describedby="doc-files-hint"
-              className="text-sm file:mr-3 file:rounded-full file:border file:bg-surface file:px-3 file:py-1 file:text-sm file:font-semibold"
-            />
-            <p id="doc-files-hint" className="text-xs text-ink-muted">
-              PDF, images, Word, Excel or PowerPoint · up to {formatBytes(MAX_DOCUMENT_BYTES)} each
-            </p>
-          </div>
-          <Button type="submit" disabled={pending}>
-            {pending ? "Uploading…" : "Upload"}
-          </Button>
-        </form>
-      )}
-      <div className="mt-3" aria-live="polite">
-        {error && <FormAlert>{error}</FormAlert>}
-        {notice && <p className="text-sm font-semibold">{notice}</p>}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id="docs-heading" className="text-base font-bold">
+            Plan &amp; documents{" "}
+            <span className="font-semibold text-ink-muted tabular-nums">· {total}</span>
+          </h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            PRD, scope of work, minutes of meeting and sitemap. Visible to the internal team only,
+            never to the client.
+          </p>
+        </div>
+        <Button variant="outline" size="sm" asChild>
+          <Link href={`/projects/${projectId}/documents`}>
+            {canUpload ? "Open & upload documents" : "Open documents"}
+          </Link>
+        </Button>
       </div>
-      {documents.length === 0 ? (
-        <p className="mt-3 text-sm text-ink-muted">
-          No documents yet.{canUpload ? " Start with the sitemap and project plan." : ""}
-        </p>
-      ) : (
-        <ul className="mt-3 flex flex-col divide-y rounded-xl border">
-          {documents.map((d) => (
-            <li
-              key={d.id}
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]"
+      <ul className="mt-3 flex flex-wrap gap-2">
+        {groups.map((g) => (
+          <li key={g.category}>
+            <Link
+              href={`/projects/${projectId}/documents#docs-${g.category}`}
+              className="inline-flex items-center gap-1.5 rounded-full focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:outline-none"
             >
-              <a
-                href={`/api/documents/${d.id}`}
-                target="_blank"
-                rel="noopener"
-                className="min-w-0 flex-1 truncate font-semibold underline underline-offset-4"
-              >
-                {d.fileName}
-              </a>
-              <span className="text-ink-muted tabular-nums">{formatBytes(d.size)}</span>
-              <span className="text-ink-muted">
-                {d.uploadedBy ?? "Former member"} ·{" "}
-                <time dateTime={new Date(d.createdAt).toISOString()}>
-                  {new Date(d.createdAt).toLocaleDateString(undefined, {
-                    day: "numeric",
-                    month: "short",
-                    year: "numeric",
-                  })}
-                </time>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+              {g.series.length === 0 ? (
+                <StatusChip
+                  tone="unknown"
+                  label={`${DOCUMENT_CATEGORY_LABEL[g.category]} · none`}
+                />
+              ) : (
+                <StatusChip
+                  tone="positive"
+                  label={`${DOCUMENT_CATEGORY_LABEL[g.category]} · ${g.series.length}`}
+                />
+              )}
+            </Link>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
