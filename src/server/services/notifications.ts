@@ -20,10 +20,11 @@ export type NotifyInput = {
  */
 /**
  * Notices that hand work to someone are also emailed: assignments, and anything the person can
- * start a timer from (stage ready / sent back, bug fixed / reopened). Status chatter stays in-app.
+ * start a timer from (stage ready / sent back, bug fixed / reopened), and reports published to
+ * clients. Status chatter stays in-app.
  */
 export function emailWorthy(n: Pick<NotifyInput, "kind" | "startTarget">) {
-  return !!n.startTarget || n.kind.endsWith(".assigned");
+  return !!n.startTarget || n.kind.endsWith(".assigned") || n.kind.endsWith(".published");
 }
 
 export async function notify(

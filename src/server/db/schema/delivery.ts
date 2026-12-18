@@ -706,6 +706,29 @@ export const documentLink = pgTable(
   ],
 );
 
+/**
+ * A weekly status report published to the client. The snapshot is frozen at publish time, so the
+ * client always sees exactly what was sent; republishing a week adds a newer row.
+ */
+export const statusReport = pgTable(
+  "status_report",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    projectId: text()
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    /** Monday of the reported week (UTC). */
+    weekStart: date().notNull(),
+    snapshot: jsonb().notNull(),
+    /** The PM's note to the client, shown at the top. */
+    note: text(),
+    publishedById: userRef(),
+    publishedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index().on(t.organizationId), index().on(t.projectId, t.weekStart)],
+);
+
 export const comment = pgTable(
   "comment",
   {

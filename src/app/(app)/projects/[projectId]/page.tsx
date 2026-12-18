@@ -6,6 +6,7 @@ import {
   FileDiff,
   FileText,
   ListChecks,
+  Newspaper,
   Users,
 } from "lucide-react";
 import type { Metadata } from "next";
@@ -114,6 +115,14 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
               <Link href={`/projects/${projectId}/documents`}>
                 <FileText aria-hidden />
                 Documents
+              </Link>
+            </Button>
+          )}
+          {internal && (
+            <Button variant="outline" asChild>
+              <Link href={`/projects/${projectId}/status-report`}>
+                <Newspaper aria-hidden />
+                Status report
               </Link>
             </Button>
           )}

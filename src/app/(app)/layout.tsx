@@ -19,7 +19,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
       >
         Skip to content
       </a>
-      <header className="sticky top-0 z-30 border-b border-border/70 bg-canvas/80 backdrop-blur-md backdrop-saturate-150">
+      <header className="sticky top-0 z-30 border-b border-border/70 bg-canvas/80 backdrop-blur-md backdrop-saturate-150 print:hidden">
         <div className="flex h-14 items-center gap-4 px-4 sm:gap-6 sm:px-6">
           <Link href="/projects" aria-label="RuyaFlow projects" className="group">
             <Logo
