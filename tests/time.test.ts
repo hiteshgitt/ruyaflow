@@ -332,16 +332,18 @@ describe("proof of work: heartbeats, idle stop, corrections", () => {
     const a = await freshDev();
     const b = await freshDev();
     const { w, s } = await runningTask(a, "Shared");
+    // One anchor for every timestamp: separate clock reads can differ by a millisecond.
+    const t0 = new Date();
     await pauseWorkItem(a, w.id);
     await db
       .update(workItemSession)
-      .set({ startedAt: ago(90), endedAt: ago(60) })
+      .set({ startedAt: ago(90, t0), endedAt: ago(60, t0) })
       .where(eq(workItemSession.id, s.id));
     await startWorkItem(b, w.id);
     await pauseWorkItem(b, w.id);
     await db
       .update(workItemSession)
-      .set({ startedAt: ago(50), endedAt: ago(40) })
+      .set({ startedAt: ago(50, t0), endedAt: ago(40, t0) })
       .where(and(eq(workItemSession.workItemId, w.id), eq(workItemSession.userId, b.userId)));
 
     const { taskPeople } = await getProjectTime(pm, projectId);

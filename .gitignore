@@ -56,3 +56,8 @@ next-env.d.ts
 
 # local QA screenshots
 /*.png
+
+# Playwright
+/e2e/.auth/
+/test-results/
+/playwright-report/
