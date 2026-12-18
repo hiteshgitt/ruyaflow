@@ -1,5 +1,6 @@
 import "server-only";
 import { getBoss } from "./boss";
+import { registerBudgetAlertWorker } from "./budget-alerts";
 import { registerEmailWorker } from "./email";
 import { registerEstimateWarningWorker } from "./estimate-warning";
 import { registerIdleStopWorker } from "./idle-stop";
@@ -16,4 +17,5 @@ export async function startJobs() {
   await registerPushWorker();
   await registerEmailWorker();
   await registerCheckRunWorker();
+  await registerBudgetAlertWorker();
 }

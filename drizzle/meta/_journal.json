@@ -183,6 +183,13 @@
       "when": 1797597198041,
       "tag": "0025_project_budgets",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797599132803,
+      "tag": "0026_budget_alerts",
+      "breakpoints": true
     }
   ]
 }

@@ -1,17 +1,20 @@
 import { and, eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { ForbiddenError, type Ctx } from "@/server/auth/permissions";
 import { db } from "@/server/db";
 import {
   auditEvent,
   importedTime,
+  notification,
   projectMember,
   workItem,
   workItemSession,
 } from "@/server/db/schema";
-import { getProjectBudget, setProjectBudget } from "@/server/services/budgets";
+import { getProjectBudget, sendBudgetAlerts, setProjectBudget } from "@/server/services/budgets";
 import { NotFoundError, ValidationError } from "@/server/services/errors";
 import { makeOrg, makePage, makeProject, makeUser } from "./fixtures";
+
+vi.mock("@/server/mailer", () => ({ sendMail: vi.fn(async () => {}) }));
 
 const H = 3_600_000;
 const now = new Date("2026-12-16T12:00:00Z");
@@ -139,5 +142,70 @@ describe("project budgets", () => {
     await expect(
       setProjectBudget(outsider, projectId, { kind: "fixed", hours: 10, alertPercent: 80 }),
     ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("budget alerts", () => {
+  async function alertsFor(projectId: string) {
+    return db
+      .select({ title: notification.title, userId: notification.userId, href: notification.href })
+      .from(notification)
+      .where(
+        and(
+          eq(notification.organizationId, orgId),
+          eq(notification.kind, "budget.alert"),
+          eq(notification.href, `/projects/${projectId}/budget`),
+        ),
+      );
+  }
+
+  it("tells the PM once at the alert level, again when over, and re-arms on change", async () => {
+    const projectId = await setup();
+    await db
+      .insert(projectMember)
+      .values({ organizationId: orgId, projectId, userId: pm.userId, role: "project_manager" });
+    // 7 h this month against 8 h: near the limit.
+    await setProjectBudget(pm, projectId, {
+      kind: "retainer",
+      hours: 8,
+      alertPercent: 80,
+    });
+    await sendBudgetAlerts(now);
+    await sendBudgetAlerts(now);
+    let sent = await alertsFor(projectId);
+    // pm set the budget and is the PM: one notice, deduplicated.
+    expect(sent.map((n) => n.title)).toEqual([expect.stringMatching(/^Budget nearly used/)]);
+
+    // Lower the budget below usage: re-armed, and now over.
+    await setProjectBudget(pm, projectId, { kind: "retainer", hours: 6, alertPercent: 80 });
+    await sendBudgetAlerts(now);
+    await sendBudgetAlerts(now);
+    sent = await alertsFor(projectId);
+    expect(sent.map((n) => n.title).sort()).toEqual([
+      expect.stringMatching(/^Budget nearly used/),
+      expect.stringMatching(/^Over budget/),
+    ]);
+    const audits = await db
+      .select({ after: auditEvent.after, actorType: auditEvent.actorType })
+      .from(auditEvent)
+      .where(
+        and(
+          eq(auditEvent.organizationId, orgId),
+          eq(auditEvent.entityId, projectId),
+          eq(auditEvent.action, "project.budget_alert"),
+        ),
+      );
+    expect(audits.map((a) => a.actorType)).toEqual(["automation", "automation"]);
+
+    // A new month re-arms a retainer: nothing used yet in January, so nothing is sent.
+    await sendBudgetAlerts(new Date("2027-01-10T12:00:00Z"));
+    expect(await alertsFor(projectId)).toHaveLength(2);
+  });
+
+  it("stays quiet within budget", async () => {
+    const projectId = await setup();
+    await setProjectBudget(pm, projectId, { kind: "fixed", hours: 100, alertPercent: 80 });
+    await sendBudgetAlerts(now);
+    expect(await alertsFor(projectId)).toEqual([]);
   });
 });

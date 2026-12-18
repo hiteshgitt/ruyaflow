@@ -150,3 +150,28 @@ export function formatHours(ms: number) {
   const h = Math.round((ms / HOUR_MS) * 10) / 10;
   return `${h.toLocaleString("en-GB")} h`;
 }
+
+export type AlertLevel = "near_limit" | "over";
+const RANK: Record<AlertLevel, number> = { near_limit: 1, over: 2 };
+
+/** The window an alert belongs to: the month for a retainer, the whole project otherwise. */
+export function alertPeriod(kind: BudgetKind, now: Date) {
+  return kind === "retainer" ? monthOf(now) : "all";
+}
+
+/**
+ * Which alert to send now, if any. Each level goes out once per period; a higher level can
+ * follow a lower one ("over" after "near_limit"), never the reverse.
+ */
+export function alertToSend(
+  state: BudgetState,
+  period: string,
+  sent: { level: string | null; period: string | null },
+): AlertLevel | null {
+  if (state !== "near_limit" && state !== "over") return null;
+  const already =
+    sent.period === period && (sent.level === "near_limit" || sent.level === "over")
+      ? RANK[sent.level]
+      : 0;
+  return RANK[state] > already ? state : null;
+}

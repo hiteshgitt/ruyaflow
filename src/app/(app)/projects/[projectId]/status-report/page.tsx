@@ -10,6 +10,7 @@ import { ReportView, formatDay } from "@/features/status-report/report-view";
 import { can, isInternal } from "@/server/auth/permissions";
 import { getCtx } from "@/server/auth/session";
 import { projectCtx } from "@/server/services/access";
+import { NotFoundError } from "@/server/services/errors";
 import { getProject } from "@/server/services/pages";
 import { listProjectMembers } from "@/server/services/projects";
 import { listStatusReports, previewStatusReport } from "@/server/services/status-reports";
@@ -38,7 +39,10 @@ async function Report({
 }) {
   const [{ projectId }, sp] = await Promise.all([params, searchParams]);
   const { ctx } = await getCtx();
-  const scoped = await projectCtx(ctx, projectId);
+  const scoped = await projectCtx(ctx, projectId).catch((e: unknown) => {
+    if (e instanceof NotFoundError) notFound();
+    throw e;
+  });
   if (!isInternal(scoped)) notFound();
   const thisWeek = weekStartOf(new Date());
   const asked = typeof sp.week === "string" ? sp.week : "";

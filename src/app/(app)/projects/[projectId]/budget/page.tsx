@@ -11,6 +11,7 @@ import { BudgetForm } from "@/features/budget/budget-form";
 import { ForbiddenError } from "@/server/auth/permissions";
 import { getCtx } from "@/server/auth/session";
 import { getProjectBudget } from "@/server/services/budgets";
+import { NotFoundError } from "@/server/services/errors";
 import { getProject } from "@/server/services/pages";
 
 export const metadata: Metadata = { title: "Budget · RuyaFlow" };
@@ -44,7 +45,7 @@ async function BudgetView({ params }: { params: Promise<{ projectId: string }> }
   try {
     data = await getProjectBudget(ctx, projectId);
   } catch (e) {
-    if (e instanceof ForbiddenError) notFound();
+    if (e instanceof ForbiddenError || e instanceof NotFoundError) notFound();
     throw e;
   }
   const project = await getProject(ctx, projectId);
@@ -145,6 +146,14 @@ async function BudgetView({ params }: { params: Promise<{ projectId: string }> }
             : `${data.extras.count} agreed change ${data.extras.count === 1 ? "request" : "requests"}, ${formatHours(data.extras.estimatedMinutes * 60_000)} estimated${data.extras.unestimated ? ` (${data.extras.unestimated} not estimated yet)` : ""} — billed outside the budget.`}
         </p>
         {data.note && <p className="mt-2 text-sm text-ink-muted">Note: {data.note}</p>}
+        {s.budget && (
+          <p className="mt-2 text-xs text-ink-muted">
+            The project&apos;s PMs get an email and a notice when usage reaches{" "}
+            {s.budget.alertPercent}% and if it goes over
+            {s.budget.kind === "retainer" ? ", once each per month" : ", once each"}. Checked
+            hourly.
+          </p>
+        )}
       </section>
 
       {data.canEdit ? (

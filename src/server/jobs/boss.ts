@@ -13,6 +13,8 @@ export const PUSH_QUEUE = "notification.push";
 export const EMAIL_QUEUE = "notification.email";
 /** Every minute: stop task sessions with no activity for IDLE_STOP_MS. */
 export const IDLE_STOP_QUEUE = "work_item.idle_stop";
+/** Hourly: notify PMs when a project budget reaches its alert level or goes over. */
+export const BUDGET_ALERT_QUEUE = "project.budget_alert";
 /** Automated checks of a page's staging build. */
 export const CHECK_RUN_QUEUE = "page.check_run";
 
@@ -53,6 +55,7 @@ export async function getBoss(): Promise<BossHandle | null> {
     await boss.createQueue(PUSH_QUEUE);
     await boss.createQueue(EMAIL_QUEUE);
     await boss.createQueue(CHECK_RUN_QUEUE);
+    await boss.createQueue(BUDGET_ALERT_QUEUE);
     globalForBoss.pgBoss = boss;
     return boss;
   })();

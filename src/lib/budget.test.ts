@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { type TimeEntry, budgetSummary, formatHours, stateFor } from "./budget";
+import {
+  type TimeEntry,
+  alertPeriod,
+  alertToSend,
+  budgetSummary,
+  formatHours,
+  stateFor,
+} from "./budget";
 
 const H = 3_600_000;
 const e = (at: string, hours: number, extra: Partial<TimeEntry> = {}): TimeEntry => ({
@@ -79,5 +86,23 @@ describe("helpers", () => {
     expect(formatHours(9_000_000)).toBe("2.5 h");
     expect(stateFor(0, 0, 80)).toBe("no_budget");
     expect(stateFor(80 * H, 100 * H, 80)).toBe("near_limit");
+  });
+});
+
+describe("budget alerts", () => {
+  it("sends each level once per period, and re-arms in a new month", () => {
+    const none = { level: null, period: null };
+    expect(alertToSend("on_track", "2026-12", none)).toBeNull();
+    expect(alertToSend("near_limit", "2026-12", none)).toBe("near_limit");
+    expect(
+      alertToSend("near_limit", "2026-12", { level: "near_limit", period: "2026-12" }),
+    ).toBeNull();
+    expect(alertToSend("over", "2026-12", { level: "near_limit", period: "2026-12" })).toBe("over");
+    expect(alertToSend("near_limit", "2026-12", { level: "over", period: "2026-12" })).toBeNull();
+    expect(alertToSend("near_limit", "2027-01", { level: "over", period: "2026-12" })).toBe(
+      "near_limit",
+    );
+    expect(alertPeriod("retainer", new Date("2026-12-16T00:00:00Z"))).toBe("2026-12");
+    expect(alertPeriod("fixed", new Date())).toBe("all");
   });
 });

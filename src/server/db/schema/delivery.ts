@@ -723,6 +723,10 @@ export const projectBudget = pgTable(
     /** Warn when usage reaches this share of the budget. */
     alertPercent: integer().notNull().default(80),
     note: text(),
+    /** Highest alert already sent for `alertedPeriod` ("near_limit" | "over"); re-armed on change. */
+    alertedLevel: text(),
+    /** The month (YYYY-MM) a retainer alert was for, or "all" for a fixed budget. */
+    alertedPeriod: text(),
     updatedById: userRef(),
     ...timestamps,
   },

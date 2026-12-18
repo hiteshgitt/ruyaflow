@@ -1,6 +1,13 @@
 import "server-only";
 import { and, eq, inArray } from "drizzle-orm";
-import { type Budget, type TimeEntry, budgetSummary } from "@/lib/budget";
+import {
+  type Budget,
+  type TimeEntry,
+  alertPeriod,
+  alertToSend,
+  budgetSummary,
+  formatHours,
+} from "@/lib/budget";
 import { segmentMs } from "@/lib/time";
 import { type Ctx, ForbiddenError, assertCan, can } from "@/server/auth/permissions";
 import { db } from "@/server/db";
@@ -8,7 +15,9 @@ import {
   changeRequest,
   importedTime,
   page,
+  project,
   projectBudget,
+  projectMember,
   user,
   workItemSession,
 } from "@/server/db/schema";
@@ -16,6 +25,7 @@ import type { BudgetKind } from "@/server/db/schema/enums";
 import { projectCtx } from "./access";
 import { recordAudit } from "./audit";
 import { ValidationError } from "./errors";
+import { notify } from "./notifications";
 import { canSeeTeamTime } from "./team-time";
 
 const MAX_HOURS = 100_000;
@@ -28,8 +38,19 @@ export async function getProjectBudget(ctx: Ctx, projectId: string, now = new Da
   if (!(await canSeeTeamTime(ctx, projectId)))
     throw new ForbiddenError("project:manage", "Only PMs, BAs and team leads can see budgets");
   const scoped = await projectCtx(ctx, projectId);
-  const org = ctx.organizationId;
+  const { row, summary, extras } = await loadBudget(ctx.organizationId, projectId, now);
+  return {
+    summary,
+    note: row?.note ?? null,
+    updatedAt: row?.updatedAt ?? null,
+    extras,
+    canEdit: can(scoped, "project:manage"),
+  };
+}
+export type ProjectBudgetView = Awaited<ReturnType<typeof getProjectBudget>>;
 
+/** Budget row, usage summary and billable extras. Callers check access first. */
+async function loadBudget(org: string, projectId: string, now: Date) {
   const [row, sessions, imported, changes] = await Promise.all([
     db
       .select()
@@ -111,18 +132,15 @@ export async function getProjectBudget(ctx: Ctx, projectId: string, now = new Da
     : null;
 
   return {
+    row,
     summary: budgetSummary(budget, entries, now),
-    note: row?.note ?? null,
-    updatedAt: row?.updatedAt ?? null,
     extras: {
       count: changes.length,
       estimatedMinutes: changes.reduce((n, c) => n + (c.estimateMinutes ?? 0), 0),
       unestimated: changes.filter((c) => c.estimateMinutes === null).length,
     },
-    canEdit: can(scoped, "project:manage"),
   };
 }
-export type ProjectBudgetView = Awaited<ReturnType<typeof getProjectBudget>>;
 
 /** Set or clear (null) the project's budget. PM / org admin only; audited. */
 export async function setProjectBudget(
@@ -178,7 +196,14 @@ export async function setProjectBudget(
     } else if (before) {
       await tx
         .update(projectBudget)
-        .set({ ...values, updatedById: ctx.userId, updatedAt: new Date() })
+        // A changed budget re-arms its alerts.
+        .set({
+          ...values,
+          alertedLevel: null,
+          alertedPeriod: null,
+          updatedById: ctx.userId,
+          updatedAt: new Date(),
+        })
         .where(eq(projectBudget.id, before.id));
     } else {
       await tx.insert(projectBudget).values({
@@ -197,4 +222,101 @@ export async function setProjectBudget(
       after: values,
     });
   });
+}
+
+/**
+ * Hourly sweep (all organisations): notify the project's PMs, and whoever set the budget, when
+ * usage reaches the alert level or goes over. Each level is sent once per period; a retainer
+ * re-arms every month. Audited as automation.
+ */
+export async function sendBudgetAlerts(now = new Date()) {
+  const budgets = await db
+    .select({
+      id: projectBudget.id,
+      organizationId: projectBudget.organizationId,
+      projectId: projectBudget.projectId,
+    })
+    .from(projectBudget)
+    .innerJoin(project, eq(project.id, projectBudget.projectId))
+    .where(eq(project.status, "active"));
+  let sent = 0;
+  for (const b of budgets) {
+    const { row, summary } = await loadBudget(b.organizationId, b.projectId, now);
+    if (!row || summary.budgetMs === null) continue;
+    const period = alertPeriod(row.kind, now);
+    const level = alertToSend(summary.state, period, {
+      level: row.alertedLevel,
+      period: row.alertedPeriod,
+    });
+    if (!level) continue;
+    const delivered = await db.transaction(async (tx) => {
+      // Re-check under a lock so two workers never send the same alert.
+      const [locked] = await tx
+        .select()
+        .from(projectBudget)
+        .where(eq(projectBudget.id, row.id))
+        .for("update");
+      if (
+        !locked ||
+        alertToSend(summary.state, period, {
+          level: locked.alertedLevel,
+          period: locked.alertedPeriod,
+        }) !== level
+      )
+        return false;
+      await tx
+        .update(projectBudget)
+        .set({ alertedLevel: level, alertedPeriod: period })
+        .where(eq(projectBudget.id, row.id));
+      const [pms, proj] = await Promise.all([
+        tx
+          .select({ userId: projectMember.userId })
+          .from(projectMember)
+          .where(
+            and(
+              eq(projectMember.organizationId, b.organizationId),
+              eq(projectMember.projectId, b.projectId),
+              eq(projectMember.role, "project_manager"),
+            ),
+          ),
+        tx
+          .select({ name: project.name, ownerId: project.ownerId })
+          .from(project)
+          .where(eq(project.id, b.projectId))
+          .then((r) => r[0]),
+      ]);
+      const pct = Math.round((summary.usedRatio ?? 0) * 100);
+      const used = `${formatHours(summary.used.ms)} of ${formatHours(summary.budgetMs ?? 0)} used (${pct}%)`;
+      const when = row.kind === "retainer" ? ` in ${summary.period.label}` : "";
+      await notify(
+        tx,
+        { organizationId: b.organizationId, userId: "" },
+        [...pms.map((p) => p.userId), row.updatedById, proj?.ownerId],
+        {
+          kind: "budget.alert",
+          title:
+            level === "over"
+              ? `Over budget: ${proj?.name ?? "project"}`
+              : `Budget nearly used: ${proj?.name ?? "project"}`,
+          body: `${used}${when}.`,
+          href: `/projects/${b.projectId}/budget`,
+        },
+      );
+      await recordAudit(
+        tx,
+        { organizationId: b.organizationId, userId: null },
+        {
+          entity: "project",
+          entityId: b.projectId,
+          action: "project.budget_alert",
+          projectId: b.projectId,
+          actorType: "automation",
+          after: { level, period, usedMs: summary.used.ms, budgetMs: summary.budgetMs },
+        },
+      );
+      return true;
+    });
+    if (delivered) sent += 1;
+  }
+  return sent;
 }
