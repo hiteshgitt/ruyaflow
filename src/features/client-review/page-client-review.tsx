@@ -31,6 +31,7 @@ import {
   textareaClass,
   when,
 } from "./review-thread";
+import { ScreenshotBoard } from "./screenshot-board";
 
 /**
  * Team side of the client review: share the current build, see the client's decision and
@@ -186,6 +187,19 @@ export function PageClientReviewSection({
                 onLogged={after}
               />
             )}
+          />
+        </div>
+      )}
+      {(data.screenshots.length > 0 || can.addScreenshot) && (
+        <div className="mt-2">
+          <h4 className="mb-2 text-sm font-semibold">Screenshots &amp; pins</h4>
+          <ScreenshotBoard
+            reviewId={latest?.id ?? null}
+            screenshots={data.screenshots}
+            comments={data.comments}
+            canAdd={can.addScreenshot}
+            canComment={can.reply && latest?.status === "open"}
+            onChanged={() => void after()}
           />
         </div>
       )}

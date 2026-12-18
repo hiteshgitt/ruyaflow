@@ -83,6 +83,20 @@ import {
   setWorkItemState,
   startWorkItem,
 } from "@/server/services/work-items";
+import {
+  addReviewComment,
+  addReviewScreenshot,
+  readReviewScreenshot,
+  shareForClientReview,
+} from "@/server/services/client-reviews";
+import {
+  getStatusReport,
+  listMyStatusReports,
+  listStatusReports,
+  previewStatusReport,
+  publishStatusReport,
+} from "@/server/services/status-reports";
+import { weekStartOf } from "@/lib/status-report";
 import { makeOrg, makePage, makeProject, makeUser } from "./fixtures";
 
 /**
@@ -448,5 +462,54 @@ describe("tenant isolation: work timers and desktop push", () => {
     await expect(
       setDocumentLinks(a, mine.id, { pages: [{ pageId: bPageId }], changeRequestIds: [] }),
     ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("tenant isolation: status reports and review screenshots", () => {
+  it("can't preview, publish, list or read another org's reports or screenshots", async () => {
+    const orgA = await makeOrg("iso-shots-a");
+    const orgB = await makeOrg("iso-shots-b");
+    const outsider = await makeUser(orgA, "org_admin");
+    const owner = await makeUser(orgB, "org_admin");
+    const p = await makeProject(orgB);
+    const pg = await makePage(orgB, p.id, { stage: "internal_review" });
+    await setPageLink(owner, pg.id, "build", "https://staging.example.com/iso");
+    const bClient = await makeUser(orgB, "client_reviewer");
+    await db.insert(projectMember).values({
+      organizationId: orgB,
+      projectId: p.id,
+      userId: bClient.userId,
+      role: "client_reviewer",
+    });
+    const review = await shareForClientReview(owner, pg.id);
+    const shot = await addReviewScreenshot(
+      owner,
+      review.id,
+      new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "s.png"),
+    );
+    const week = weekStartOf(new Date());
+    const report = await publishStatusReport(owner, p.id, week, null);
+
+    await expect(readReviewScreenshot(outsider, shot.id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      addReviewScreenshot(
+        outsider,
+        review.id,
+        new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "x.png"),
+      ),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      addReviewComment(outsider, review.id, {
+        body: "x",
+        pin: { screenshotId: shot.id, x: 0.5, y: 0.5 },
+      }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(previewStatusReport(outsider, p.id, week)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(publishStatusReport(outsider, p.id, week, null)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(listStatusReports(outsider, p.id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(getStatusReport(outsider, report.id)).rejects.toBeInstanceOf(NotFoundError);
+    expect(await listMyStatusReports(outsider)).toEqual([]);
   });
 });

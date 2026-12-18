@@ -12,6 +12,7 @@ import { REVIEW_CHIP } from "@/lib/client-review";
 import type { ClientReviewDetail } from "@/server/services/client-reviews";
 import { decideClientReview } from "./actions";
 import { CommentForm, ReviewThread, textareaClass, when } from "./review-thread";
+import { ScreenshotBoard } from "./screenshot-board";
 
 /** What the client sees for one shared page build. */
 export function ClientReviewView({ review }: { review: ClientReviewDetail }) {
@@ -127,6 +128,25 @@ export function ClientReviewView({ review }: { review: ClientReviewDetail }) {
               <FormAlert>{error}</FormAlert>
             </div>
           )}
+        </section>
+      )}
+
+      {(review.screenshots.length > 0 || review.can.addScreenshot) && (
+        <section aria-labelledby="shots-heading" className="rounded-2xl border bg-surface p-5">
+          <h2 id="shots-heading" className="text-base font-bold">
+            Point at it
+          </h2>
+          <p className="mt-1 mb-3 text-sm text-ink-muted">
+            Add a screenshot of the page and click on it to pin a comment to the exact spot.
+          </p>
+          <ScreenshotBoard
+            reviewId={review.id}
+            screenshots={review.screenshots}
+            comments={review.comments}
+            canAdd={review.can.addScreenshot}
+            canComment={review.can.comment && review.status === "open"}
+            onChanged={refresh}
+          />
         </section>
       )}
 

@@ -5,6 +5,7 @@ import {
   boolean,
   check,
   date,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -754,7 +755,51 @@ export const comment = pgTable(
     changeRequestId: text().references((): AnyPgColumn => changeRequest.id, {
       onDelete: "set null",
     }),
+    /** A pin on a review screenshot: position as a fraction (0–1) of the image's width/height. */
+    screenshotId: text().references((): AnyPgColumn => reviewScreenshot.id, {
+      onDelete: "set null",
+    }),
+    pinX: doublePrecision(),
+    pinY: doublePrecision(),
     ...timestamps,
+  },
+  (t) => [
+    index().on(t.organizationId),
+    index().on(t.pageId),
+    index().on(t.clientReviewId),
+    check(
+      "comment_pin_complete",
+      sql`(${t.pinX} is null) = (${t.pinY} is null) and (${t.screenshotId} is null or ${t.pinX} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * A screenshot of the shared build, uploaded to a client review by the client or the team, so
+ * feedback can be pinned to a spot on it. Client-visible; served via /api/review-screenshots.
+ */
+export const reviewScreenshot = pgTable(
+  "review_screenshot",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    projectId: text()
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    pageId: text()
+      .notNull()
+      .references(() => page.id, { onDelete: "cascade" }),
+    clientReviewId: text()
+      .notNull()
+      .references((): AnyPgColumn => clientReview.id, { onDelete: "cascade" }),
+    /** What it shows ("Desktop, top of page"). */
+    caption: text(),
+    fileName: text().notNull(),
+    contentType: text().notNull(),
+    size: integer().notNull(),
+    storagePath: text().notNull(),
+    uploadedById: userRef(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index().on(t.organizationId), index().on(t.pageId), index().on(t.clientReviewId)],
 );

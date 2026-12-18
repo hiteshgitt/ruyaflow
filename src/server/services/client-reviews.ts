@@ -12,6 +12,7 @@ import {
   page,
   project,
   projectMember,
+  reviewScreenshot,
   user,
 } from "@/server/db/schema";
 import type { ChangeRequestType, ClientReviewStatus, Role } from "@/server/db/schema/enums";
@@ -20,6 +21,8 @@ import { recordAudit } from "./audit";
 import { insertChangeRequest } from "./change-requests";
 import { NotFoundError, ValidationError } from "./errors";
 import { notify } from "./notifications";
+import { MAX_ATTACHMENT_BYTES, cleanFileName, sniffAttachmentType } from "@/lib/uploads";
+import { readStoredFile, saveFile } from "@/server/storage";
 
 const MAX_BODY = 4000;
 
@@ -285,14 +288,35 @@ export async function decideClientReview(
 export async function addReviewComment(
   ctx: Ctx,
   reviewId: string,
-  input: { body: string; section?: string | null },
+  input: {
+    body: string;
+    section?: string | null;
+    /** A spot on one of the page's review screenshots, as fractions of its width and height. */
+    pin?: { screenshotId: string; x: number; y: number } | null;
+  },
 ) {
   const body = clean(input.body, MAX_BODY, "Comment");
   if (!body) throw new ValidationError("Write a comment");
   const where = clean(input.section, 200, "Section");
+  const pin = input.pin ?? null;
+  if (pin && ![pin.x, pin.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1))
+    throw new ValidationError("The pin must be on the screenshot");
   return db.transaction(async (tx) => {
     const { r, scoped } = await lockReview(tx, ctx, reviewId);
     assertCan(scoped, "comment:client");
+    if (pin) {
+      const [shot] = await tx
+        .select({ id: reviewScreenshot.id })
+        .from(reviewScreenshot)
+        .where(
+          and(
+            eq(reviewScreenshot.id, pin.screenshotId),
+            eq(reviewScreenshot.organizationId, ctx.organizationId),
+            eq(reviewScreenshot.pageId, r.pageId),
+          ),
+        );
+      if (!shot) throw new NotFoundError("Screenshot");
+    }
     const [c] = await tx
       .insert(comment)
       .values({
@@ -303,6 +327,9 @@ export async function addReviewComment(
         visibility: "client",
         clientReviewId: r.id,
         section: where,
+        screenshotId: pin?.screenshotId ?? null,
+        pinX: pin?.x ?? null,
+        pinY: pin?.y ?? null,
       })
       .returning({ id: comment.id });
     if (!c) throw new Error("Insert failed");
@@ -370,6 +397,7 @@ type ThreadComment = {
   authorRole: Role | null;
   fromClient: boolean;
   changeRequest: { id: string; key: string } | null;
+  pin: { screenshotId: string; x: number; y: number } | null;
 };
 
 async function thread(organizationId: string, pageId: string): Promise<ThreadComment[]> {
@@ -384,6 +412,9 @@ async function thread(organizationId: string, pageId: string): Promise<ThreadCom
       projectId: page.projectId,
       crId: changeRequest.id,
       crKey: changeRequest.key,
+      screenshotId: comment.screenshotId,
+      pinX: comment.pinX,
+      pinY: comment.pinY,
     })
     .from(comment)
     .innerJoin(user, eq(user.id, comment.authorId))
@@ -423,6 +454,10 @@ async function thread(organizationId: string, pageId: string): Promise<ThreadCom
     authorRole: roleOf.get(r.authorId) ?? null,
     fromClient: roleOf.get(r.authorId) === "client_reviewer",
     changeRequest: r.crId && r.crKey ? { id: r.crId, key: r.crKey } : null,
+    pin:
+      r.screenshotId && r.pinX !== null && r.pinY !== null
+        ? { screenshotId: r.screenshotId, x: r.pinX, y: r.pinY }
+        : null,
   }));
 }
 
@@ -502,6 +537,7 @@ export async function getClientReview(ctx: Ctx, reviewId: string) {
     currentBuild(db, ctx.organizationId, r.pageId),
     thread(ctx.organizationId, r.pageId),
   ]);
+  const shots = await screenshots(ctx.organizationId, r.pageId);
   const view = reviewView(r, build?.id ?? null);
   return {
     ...view,
@@ -511,9 +547,11 @@ export async function getClientReview(ctx: Ctx, reviewId: string) {
     pageName: p?.name ?? "",
     projectName: proj?.name ?? "",
     comments,
+    screenshots: shots,
     can: {
       decide: view.status === "open" && can(scoped, "approval:client"),
       comment: can(scoped, "comment:client"),
+      addScreenshot: view.status === "open" && can(scoped, "comment:client"),
     },
   };
 }
@@ -555,11 +593,129 @@ export async function getPageClientReview(ctx: Ctx, pageId: string) {
     buildVersion: build?.version ?? null,
     hasClientReviewers: reviewers.length > 0,
     comments,
+    screenshots: await screenshots(ctx.organizationId, pageId),
     can: {
       share: can(scoped, "client:share"),
       reply: can(scoped, "comment:client"),
+      addScreenshot:
+        !!latest &&
+        reviewView(latest, build?.id ?? null).status === "open" &&
+        can(scoped, "comment:client"),
       logChange: can(scoped, "change:write"),
     },
   };
 }
 export type PageClientReview = Awaited<ReturnType<typeof getPageClientReview>>;
+
+const MAX_SCREENSHOTS_PER_REVIEW = 20;
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+/** Screenshots of a page's shared builds, newest first, with the build version each shows. */
+async function screenshots(organizationId: string, pageId: string) {
+  const rows = await db
+    .select({
+      id: reviewScreenshot.id,
+      caption: reviewScreenshot.caption,
+      reviewId: reviewScreenshot.clientReviewId,
+      buildVersion: clientReview.buildVersion,
+      uploadedBy: user.name,
+      createdAt: reviewScreenshot.createdAt,
+    })
+    .from(reviewScreenshot)
+    .innerJoin(clientReview, eq(clientReview.id, reviewScreenshot.clientReviewId))
+    .leftJoin(user, eq(user.id, reviewScreenshot.uploadedById))
+    .where(
+      and(eq(reviewScreenshot.organizationId, organizationId), eq(reviewScreenshot.pageId, pageId)),
+    )
+    .orderBy(desc(reviewScreenshot.createdAt));
+  return rows.map((r) => ({ ...r, src: `/api/review-screenshots/${r.id}` }));
+}
+export type ReviewScreenshot = Awaited<ReturnType<typeof screenshots>>[number];
+
+/**
+ * Add a screenshot of the shared build to an open review, so feedback can be pinned to it.
+ * The client or the team (anyone who can comment). Images only, checked by content.
+ */
+export async function addReviewScreenshot(
+  ctx: Ctx,
+  reviewId: string,
+  file: File,
+  caption?: string | null,
+) {
+  const text = clean(caption, 200, "Caption");
+  const name = cleanFileName(file.name);
+  if (file.size === 0) throw new ValidationError(`${name} is empty`);
+  if (file.size > MAX_ATTACHMENT_BYTES) throw new ValidationError(`${name} is larger than 10 MB`);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const type = sniffAttachmentType(bytes);
+  if (!type || !IMAGE_TYPES.has(type))
+    throw new ValidationError(`${name} isn't a PNG, JPG, WebP or GIF image`);
+
+  // Check access before writing anything to disk.
+  await db.transaction(async (tx) => {
+    const { r, scoped } = await lockReview(tx, ctx, reviewId);
+    assertCan(scoped, "comment:client");
+    if (r.status !== "open") throw new ValidationError("This review is closed");
+  });
+  const path = await saveFile(ctx.organizationId, bytes);
+
+  return db.transaction(async (tx) => {
+    const { r, scoped } = await lockReview(tx, ctx, reviewId);
+    if (r.status !== "open") throw new ValidationError("This review is closed");
+    const existing = await tx
+      .select({ id: reviewScreenshot.id })
+      .from(reviewScreenshot)
+      .where(
+        and(
+          eq(reviewScreenshot.organizationId, ctx.organizationId),
+          eq(reviewScreenshot.clientReviewId, r.id),
+        ),
+      );
+    if (existing.length >= MAX_SCREENSHOTS_PER_REVIEW)
+      throw new ValidationError(
+        `A review can have at most ${MAX_SCREENSHOTS_PER_REVIEW} screenshots`,
+      );
+    const [row] = await tx
+      .insert(reviewScreenshot)
+      .values({
+        organizationId: ctx.organizationId,
+        projectId: r.projectId,
+        pageId: r.pageId,
+        clientReviewId: r.id,
+        caption: text,
+        fileName: name,
+        contentType: type,
+        size: bytes.byteLength,
+        storagePath: path,
+        uploadedById: ctx.userId,
+      })
+      .returning({ id: reviewScreenshot.id });
+    if (!row) throw new Error("Insert failed");
+    await recordAudit(tx, scoped, {
+      entity: "client_review",
+      entityId: r.id,
+      action: "client_review.screenshot",
+      projectId: r.projectId,
+      pageId: r.pageId,
+      after: { screenshotId: row.id, fileName: name, caption: text },
+    });
+    return row;
+  });
+}
+
+/** A review screenshot's bytes, for anyone on its project (clients included). */
+export async function readReviewScreenshot(ctx: Ctx, id: string) {
+  const row = await db.query.reviewScreenshot.findFirst({
+    where: and(
+      eq(reviewScreenshot.id, id),
+      eq(reviewScreenshot.organizationId, ctx.organizationId),
+    ),
+  });
+  if (!row) throw new NotFoundError("Screenshot");
+  await projectCtx(ctx, row.projectId);
+  return {
+    fileName: row.fileName,
+    contentType: row.contentType,
+    bytes: await readStoredFile(row.storagePath),
+  };
+}

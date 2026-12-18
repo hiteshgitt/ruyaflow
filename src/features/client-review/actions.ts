@@ -4,9 +4,11 @@ import { z } from "zod";
 import { type ActionResult, parse, run, runSafe } from "@/server/action-utils";
 import { getCtx } from "@/server/auth/session";
 import { CHANGE_REQUEST_TYPES } from "@/server/db/schema/enums";
+import { ValidationError } from "@/server/services/errors";
 import {
   type PageClientReview,
   addReviewComment as addReviewCommentSvc,
+  addReviewScreenshot as addScreenshotSvc,
   decideClientReview as decideSvc,
   getPageClientReview,
   logFeedbackAsChangeRequest as logSvc,
@@ -69,6 +71,9 @@ const commentInput = z.object({
   reviewId: id,
   body: z.string().trim().min(1, "Write a comment").max(4000),
   section: z.string().trim().max(200).optional(),
+  pin: z
+    .object({ screenshotId: id, x: z.number().min(0).max(1), y: z.number().min(0).max(1) })
+    .optional(),
 });
 
 export async function addReviewComment(
@@ -77,7 +82,7 @@ export async function addReviewComment(
   return run(async () => {
     const { ctx } = await getCtx();
     const p = parse(commentInput, v);
-    await addReviewCommentSvc(ctx, p.reviewId, { body: p.body, section: p.section });
+    await addReviewCommentSvc(ctx, p.reviewId, { body: p.body, section: p.section, pin: p.pin });
     return null;
   });
 }
@@ -96,5 +101,22 @@ export async function logFeedbackAsChangeRequest(
     const p = parse(logInput, v);
     const cr = await logSvc(ctx, p.commentId, { type: p.type, title: p.title });
     return { key: cr.key };
+  });
+}
+
+/** FormData: `reviewId`, `file` (one image) and optional `caption`. Type is checked by content. */
+export async function addReviewScreenshot(
+  formData: FormData,
+): Promise<ActionResult<{ id: string }>> {
+  return run(async () => {
+    const { ctx } = await getCtx();
+    const reviewId = parse(id, formData.get("reviewId"));
+    const file = formData.get("file");
+    if (!(file instanceof File)) throw new ValidationError("Choose an image");
+    const caption = parse(
+      z.string().trim().max(200).optional(),
+      formData.get("caption") || undefined,
+    );
+    return addScreenshotSvc(ctx, reviewId, file, caption);
   });
 }

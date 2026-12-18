@@ -5,6 +5,7 @@ import { Field } from "@/components/field";
 import { FormAlert } from "@/components/form-alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { describeSpot, pinNumbers } from "@/lib/review-pins";
 import type { ClientReviewDetail } from "@/server/services/client-reviews";
 import { addReviewComment } from "./actions";
 
@@ -32,20 +33,29 @@ export function ReviewThread({
   renderActions?: (c: ThreadComment) => React.ReactNode;
 }) {
   if (comments.length === 0) return <p className="text-sm text-ink-muted">No feedback yet.</p>;
+  const numbers = pinNumbers(comments);
   return (
     <ol className="flex flex-col gap-3">
       {comments.map((c) => {
         const mine = viewerIsClient === c.fromClient;
+        const n = numbers.get(c.id);
         return (
           <li
             key={c.id}
-            className={`rounded-xl border px-3 py-2.5 text-sm ${mine ? "bg-surface" : "bg-surface-muted"}`}
+            id={`comment-${c.id}`}
+            className={`scroll-mt-24 rounded-xl border px-3 py-2.5 text-sm target:ring-2 target:ring-brand-blue ${mine ? "bg-surface" : "bg-surface-muted"}`}
           >
             <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-ink-muted">
               <span className="font-semibold text-ink">{c.author}</span>
               <span>{c.fromClient ? "Client" : "Delivery team"}</span>
               <time dateTime={new Date(c.createdAt).toISOString()}>{when(c.createdAt)}</time>
             </div>
+            {c.pin && n && (
+              <p className="mt-1 text-xs font-semibold">
+                Pin {n} on a screenshot{" "}
+                <span className="font-medium">({describeSpot(c.pin.x, c.pin.y)})</span>
+              </p>
+            )}
             {c.section && (
               <p className="mt-1 text-xs font-semibold">
                 Where: <span className="font-medium">{c.section}</span>
@@ -64,11 +74,15 @@ export function CommentForm({
   reviewId,
   withSection,
   onDone,
+  onCancel,
+  pin,
   label = "Add a comment",
 }: {
   reviewId: string;
   withSection: boolean;
   onDone: () => void;
+  onCancel?: () => void;
+  pin?: { screenshotId: string; x: number; y: number };
   label?: string;
 }) {
   const [body, setBody] = useState("");
@@ -88,6 +102,7 @@ export function CommentForm({
             reviewId,
             body,
             section: withSection ? section : undefined,
+            pin,
           });
           if (!res.ok) return setError(res.error);
           setBody("");
@@ -115,9 +130,16 @@ export function CommentForm({
           />
         </Field>
       )}
-      <Button type="submit" variant="outline" className="w-fit" disabled={pending}>
-        {pending ? "Sending…" : "Send"}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="outline" className="w-fit" disabled={pending}>
+          {pending ? "Sending…" : "Send"}
+        </Button>
+        {onCancel && (
+          <Button type="button" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+      </div>
       {error && <FormAlert>{error}</FormAlert>}
     </form>
   );

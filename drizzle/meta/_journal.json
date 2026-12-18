@@ -169,6 +169,13 @@
       "when": 1797515020486,
       "tag": "0023_status_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797590456013,
+      "tag": "0024_review_screenshots",
+      "breakpoints": true
     }
   ]
 }
