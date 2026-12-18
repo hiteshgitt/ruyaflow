@@ -97,6 +97,7 @@ import {
   publishStatusReport,
 } from "@/server/services/status-reports";
 import { weekStartOf } from "@/lib/status-report";
+import { getProjectBudget, setProjectBudget } from "@/server/services/budgets";
 import { makeOrg, makePage, makeProject, makeUser } from "./fixtures";
 
 /**
@@ -511,5 +512,19 @@ describe("tenant isolation: status reports and review screenshots", () => {
     await expect(listStatusReports(outsider, p.id)).rejects.toBeInstanceOf(NotFoundError);
     await expect(getStatusReport(outsider, report.id)).rejects.toBeInstanceOf(NotFoundError);
     expect(await listMyStatusReports(outsider)).toEqual([]);
+  });
+});
+
+describe("tenant isolation: project budgets", () => {
+  it("can't read or set another org's budget", async () => {
+    const orgA = await makeOrg("iso-budget-a");
+    const orgB = await makeOrg("iso-budget-b");
+    const outsider = await makeUser(orgA, "org_admin");
+    const owner = await makeUser(orgB, "org_admin");
+    const p = await makeProject(orgB);
+    await setProjectBudget(owner, p.id, { kind: "retainer", hours: 20, alertPercent: 80 });
+    await expect(getProjectBudget(outsider, p.id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(setProjectBudget(outsider, p.id, null)).rejects.toBeInstanceOf(NotFoundError);
+    expect((await getProjectBudget(owner, p.id)).summary.budget?.minutes).toBe(1200);
   });
 });

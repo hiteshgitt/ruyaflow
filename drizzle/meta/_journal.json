@@ -176,6 +176,13 @@
       "when": 1797590456013,
       "tag": "0024_review_screenshots",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797597198041,
+      "tag": "0025_project_budgets",
+      "breakpoints": true
     }
   ]
 }

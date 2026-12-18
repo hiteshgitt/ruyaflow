@@ -18,6 +18,7 @@ import { id, organizationId, timestamps } from "./_columns";
 import { user } from "./auth";
 import {
   activitySourceEnum,
+  budgetKindEnum,
   approvalDecisionEnum,
   approvalScopeEnum,
   artifactKindEnum,
@@ -704,6 +705,32 @@ export const documentLink = pgTable(
     uniqueIndex().on(t.seriesId, t.pageId),
     uniqueIndex().on(t.seriesId, t.changeRequestId),
     check("document_link_one_target", sql`(${t.pageId} IS NULL) <> (${t.changeRequestId} IS NULL)`),
+  ],
+);
+
+/** A project's time budget: fixed hours for the whole project, or hours per month (retainer). */
+export const projectBudget = pgTable(
+  "project_budget",
+  {
+    id: id(),
+    organizationId: organizationId(),
+    projectId: text()
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    kind: budgetKindEnum().notNull(),
+    /** Budgeted time in minutes (per month for a retainer). */
+    minutes: integer().notNull(),
+    /** Warn when usage reaches this share of the budget. */
+    alertPercent: integer().notNull().default(80),
+    note: text(),
+    updatedById: userRef(),
+    ...timestamps,
+  },
+  (t) => [
+    index().on(t.organizationId),
+    uniqueIndex("project_budget_one_per_project").on(t.projectId),
+    check("project_budget_positive", sql`${t.minutes} > 0`),
+    check("project_budget_alert_range", sql`${t.alertPercent} between 1 and 100`),
   ],
 );
 

@@ -8,6 +8,7 @@ import {
   ListChecks,
   Newspaper,
   Users,
+  Wallet,
 } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -139,6 +140,14 @@ async function Register({ params }: { params: Promise<{ projectId: string }> }) 
               <Link href={`/projects/${projectId}/members`}>
                 <Users aria-hidden />
                 Plan &amp; team
+              </Link>
+            </Button>
+          )}
+          {teamTime && (
+            <Button variant="outline" asChild>
+              <Link href={`/projects/${projectId}/budget`}>
+                <Wallet aria-hidden />
+                Budget
               </Link>
             </Button>
           )}

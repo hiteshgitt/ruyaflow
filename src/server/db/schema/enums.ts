@@ -155,7 +155,12 @@ export type ActivitySignal = (typeof ACTIVITY_SIGNALS)[number];
 export const SESSION_KINDS = ["task", "bug", "stage"] as const;
 export type SessionKind = (typeof SESSION_KINDS)[number];
 
+/** Mirrors BUDGET_KINDS in src/lib/budget.ts (pure, client-safe). */
+export const BUDGET_KINDS = ["fixed", "retainer"] as const;
+export type BudgetKind = (typeof BUDGET_KINDS)[number];
+
 export const stageEnum = pgEnum("stage", STAGES);
+export const budgetKindEnum = pgEnum("budget_kind", BUDGET_KINDS);
 export const projectStatusEnum = pgEnum("project_status", PROJECT_STATUSES);
 export const projectCategoryEnum = pgEnum("project_category", PROJECT_CATEGORIES);
 export const pagePriorityEnum = pgEnum("page_priority", PAGE_PRIORITIES);
